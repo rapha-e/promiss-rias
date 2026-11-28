@@ -2598,6 +2598,12 @@ export function FichaCliente({
 
   const [sortCol, setSortCol] = useState<string>("vencimento");
   const [sortAsc, setSortAsc] = useState<boolean>(false);
+  const [idsSelecionadosExclusao, setIdsSelecionadosExclusao] = useState<number[]>([]);
+  const [excluindoLote, setExcluindoLote] = useState(false);
+
+  useEffect(() => {
+    setIdsSelecionadosExclusao([]);
+  }, [filtroAba, compraIdSelecionada]);
 
   const sortedRows = useMemo(() => {
     return [...rowsFiltradas].sort((a, b) => {
@@ -2617,6 +2623,96 @@ export function FichaCliente({
       return sortAsc ? va - vb : vb - va;
     });
   }, [rowsFiltradas, sortCol, sortAsc]);
+
+  const selecionadasRows = useMemo(
+    () => sortedRows.filter(r => idsSelecionadosExclusao.includes(r.id)),
+    [sortedRows, idsSelecionadosExclusao]
+  );
+
+  const todasVisiveisSelecionadas = sortedRows.length > 0 && selecionadasRows.length === sortedRows.length;
+
+  const toggleSelecionarParcela = (id: number) => {
+    setIdsSelecionadosExclusao(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]));
+  };
+
+  const toggleSelecionarTodasVisiveis = () => {
+    if (todasVisiveisSelecionadas) {
+      setIdsSelecionadosExclusao([]);
+    } else {
+      setIdsSelecionadosExclusao(sortedRows.map(r => r.id));
+    }
+  };
+
+  const handleExcluirEmLote = async () => {
+    if (!isAdmin || selecionadasRows.length === 0 || excluindoLote) return;
+    const totalValor = selecionadasRows.reduce((s, r) => s + (r.divida_total ?? 0), 0);
+    const confirmou = window.confirm(
+      `Deseja realmente EXCLUIR permanentemente ${selecionadasRows.length} promissória(s) de ${cliente} totalizando ${money(totalValor)}?\n\n` +
+      `Atenção: Esta ação é definitiva e ficará registrada nos logs de auditoria.`
+    );
+    if (!confirmou) return;
+
+    setExcluindoLote(true);
+    setErr("");
+
+    try {
+      const agoraIso = new Date().toISOString();
+      let operadorEmail = "Operador";
+      try {
+        const { data: userData } = await supabase.auth.getUser();
+        if (userData?.user?.email) operadorEmail = userData.user.email;
+      } catch (_) {}
+
+      const snapshots = selecionadasRows.map(r => ({
+        id: r.id,
+        cliente_nome: (r.cliente_nome || cliente).trim().toUpperCase(),
+        telefone: r.telefone || tel || "",
+        parcelas: r.parcelas || "1X",
+        divida_total: r.divida_total ?? 0,
+        valor_pago: r.valor_pago ?? 0,
+        saldo_devedor: r.saldo_devedor ?? 0,
+        vencimento: r.vencimento || null,
+        operador: operadorEmail,
+        excluida_em: agoraIso,
+      }));
+
+      // 1. Grava auditoria de todas as parcelas excluídas em lote em automacao_logs
+      try {
+        const logsPayload = snapshots.map(snap => ({
+          origem: "EXCLUSAO_PROMISSORIA",
+          nivel: "warn",
+          referencia_id: String(snap.id),
+          mensagem: `Promissória #${snap.id} (${snap.parcelas}) de ${snap.cliente_nome} no valor de ${money(snap.divida_total)} excluída em lote por ${operadorEmail}.`,
+          detalhes: snap,
+        }));
+        await supabase.from("automacao_logs").insert(logsPayload);
+      } catch (eLog) {
+        console.warn("Aviso ao gravar log de exclusão em lote:", eLog);
+      }
+
+      // Backup local resiliente
+      try {
+        const chaveLs = "leooticas_exclusoes_log_v1";
+        const prev = JSON.parse(localStorage.getItem(chaveLs) || "[]");
+        const lista = Array.isArray(prev) ? prev : [];
+        localStorage.setItem(chaveLs, JSON.stringify([...snapshots, ...lista].slice(0, 300)));
+      } catch (_) {}
+
+      // 2. Exclui todas as parcelas selecionadas em uma única operação
+      const idsAlvo = selecionadasRows.map(r => r.id);
+      const { error } = await supabase.from("promissorias").delete().in("id", idsAlvo);
+      if (error) {
+        setErr("Não foi possível excluir em lote: " + error.message);
+      } else {
+        setIdsSelecionadosExclusao([]);
+        refresh();
+      }
+    } catch (e: any) {
+      setErr("Erro ao excluir em lote: " + (e.message || String(e)));
+    } finally {
+      setExcluindoLote(false);
+    }
+  };
 
   const handleSort = (col: string) => {
     if (sortCol === col) {
@@ -2933,10 +3029,61 @@ export function FichaCliente({
             <span>📜</span> Histórico de Compras {historicoOperacoes.length > 0 ? `(${historicoOperacoes.length})` : ""}
           </button>
         </div>
+        {isAdmin && selecionadasRows.length > 0 && (
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              flexWrap: "wrap",
+              gap: 10,
+              padding: "9px 14px",
+              borderRadius: 10,
+              background: "rgba(220, 38, 38, 0.08)",
+              border: "1px solid rgba(220, 38, 38, 0.3)",
+              marginTop: 6,
+            }}
+          >
+            <div style={{ fontSize: 12.5, color: "#991b1b", fontWeight: 600 }}>
+              <b>{selecionadasRows.length}</b> {selecionadasRows.length === 1 ? "parcela selecionada" : "parcelas selecionadas"} · Total:{" "}
+              <b className="mono">{money(selecionadasRows.reduce((s, r) => s + (r.divida_total ?? 0), 0))}</b>
+            </div>
+            <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+              <button
+                type="button"
+                className="btn ghost"
+                style={{ padding: "5px 10px", fontSize: 12 }}
+                onClick={() => setIdsSelecionadosExclusao([])}
+                disabled={excluindoLote}
+              >
+                Limpar seleção
+              </button>
+              <button
+                type="button"
+                className="btn"
+                style={{ padding: "5px 12px", fontSize: 12, background: "#dc2626", color: "#fff" }}
+                onClick={handleExcluirEmLote}
+                disabled={excluindoLote}
+              >
+                {excluindoLote ? "Excluindo…" : `🗑️ Excluir selecionadas (${selecionadasRows.length})`}
+              </button>
+            </div>
+          </div>
+        )}
         <div className="wrap">
           <table style={{ width: "100%" }}>
             <thead>
               <tr>
+                {isAdmin && (
+                  <th style={{ width: 34, textAlign: "center", padding: "8px 6px" }} title="Selecionar todas as parcelas visíveis">
+                    <input
+                      type="checkbox"
+                      checked={todasVisiveisSelecionadas}
+                      onChange={toggleSelecionarTodasVisiveis}
+                      style={{ cursor: "pointer", width: 15, height: 15, accentColor: "#dc2626" }}
+                    />
+                  </th>
+                )}
                 <th className={`sortable ${sortCol === "vencimento" ? "active" : ""}`} onClick={() => handleSort("vencimento")} title="Clique para ordenar por Vencimento">
                   <span className="th-content">Vencimento <SortIcon col="vencimento" sortCol={sortCol} sortAsc={sortAsc} /></span>
                 </th>
@@ -2962,8 +3109,19 @@ export function FichaCliente({
               {sortedRows.map(r => {
                 const info = extrairInfoParcelas(r.parcelas);
                 const podeDesmembrar = isAdmin && r.saldo_devedor > 0 && info.ehCarnetAgrupado && info.totalParcelas > 1 && !r.fundo_perdido;
+                const selecionada = idsSelecionadosExclusao.includes(r.id);
                 return (
-                  <tr key={r.id}>
+                  <tr key={r.id} style={selecionada ? { background: "rgba(220, 38, 38, 0.05)" } : undefined}>
+                    {isAdmin && (
+                      <td style={{ textAlign: "center", padding: "7px 6px" }}>
+                        <input
+                          type="checkbox"
+                          checked={selecionada}
+                          onChange={() => toggleSelecionarParcela(r.id)}
+                          style={{ cursor: "pointer", width: 15, height: 15, accentColor: "#dc2626" }}
+                        />
+                      </td>
+                    )}
                     <td><VencCell r={r} /></td>
                     <td className="mono">{r.parcelas || "—"}</td>
                     <td className="n">{money(r.divida_total)}</td>
@@ -3009,7 +3167,7 @@ export function FichaCliente({
                   </tr>
                 );
               })}
-              {!rows.length && <tr><td colSpan={7} style={{ textAlign: "center", color: "var(--mut)", padding: 20 }}>Nenhuma promissória encontrada para este cliente.</td></tr>}
+              {!rows.length && <tr><td colSpan={isAdmin ? 8 : 7} style={{ textAlign: "center", color: "var(--mut)", padding: 20 }}>Nenhuma promissória encontrada para este cliente.</td></tr>}
             </tbody>
           </table>
         </div>
