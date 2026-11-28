@@ -85,7 +85,17 @@ type Tab = (typeof TABS)[number][0];
 function Shell({ session }: { session: Session }) {
   const [role, setRole] = useState<"user" | "admin">("user");
   const [tab, setTab] = useState<Tab>("dashboard");
+  const [visitedTabs, setVisitedTabs] = useState<Record<Tab, boolean>>({
+    dashboard: true,
+    promissorias: false,
+    renegociacao: false,
+    promessas: false,
+  });
   const isAdmin = role === "admin";
+  const navegarPara = (destino: Tab) => {
+    setVisitedTabs(prev => (prev[destino] ? prev : { ...prev, [destino]: true }));
+    setTab(destino);
+  };
   useEffect(() => {
     supabase.from("profiles").select("role").eq("id", session.user.id).maybeSingle()
       .then(({ data }) => setRole(data?.role === "admin" ? "admin" : "user"));
@@ -110,7 +120,7 @@ function Shell({ session }: { session: Session }) {
       </header>
       <nav className="tabs noprint">
         {TABS.map(([k, l]) => (
-          <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>
+          <button key={k} className={tab === k ? "on" : ""} onClick={() => navegarPara(k)}>
             {k === "dashboard" && "📊 "}
             {k === "promissorias" && "📋 "}
             {k === "renegociacao" && "🤝 "}
@@ -122,10 +132,26 @@ function Shell({ session }: { session: Session }) {
       <main>
         <ErrorBoundary>
           <Suspense fallback={<div style={{ padding: 48, textAlign: "center", color: "var(--mut)", fontSize: 14 }}>Carregando módulo…</div>}>
-            {tab === "dashboard" && <Dashboard onNavegarAba={(t) => setTab(t as Tab)} />}
-            {tab === "promissorias" && <Promissorias isAdmin={isAdmin} />}
-            {tab === "renegociacao" && <RenegociacaoCobranca />}
-            {tab === "promessas" && <PromessasPagamento />}
+            {visitedTabs.dashboard && (
+              <div style={{ display: tab === "dashboard" ? "block" : "none" }}>
+                <Dashboard onNavegarAba={(t) => navegarPara(t as Tab)} />
+              </div>
+            )}
+            {visitedTabs.promissorias && (
+              <div style={{ display: tab === "promissorias" ? "block" : "none" }}>
+                <Promissorias isAdmin={isAdmin} />
+              </div>
+            )}
+            {visitedTabs.renegociacao && (
+              <div style={{ display: tab === "renegociacao" ? "block" : "none" }}>
+                <RenegociacaoCobranca />
+              </div>
+            )}
+            {visitedTabs.promessas && (
+              <div style={{ display: tab === "promessas" ? "block" : "none" }}>
+                <PromessasPagamento />
+              </div>
+            )}
           </Suspense>
         </ErrorBoundary>
       </main>

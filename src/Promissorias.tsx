@@ -271,15 +271,7 @@ export default function Promissorias({ isAdmin }: { isAdmin: boolean }) {
     const s = qd.replace(/[%,()*]/g, " ").trim();
     const h = hoje();
 
-    // 1. Obter lista de clientes que possuem débitos em aberto para impedir que apareçam no card Quitado
-    const { data: abertosNomesData } = await supabase
-      .from("promissorias")
-      .select("cliente_nome")
-      .eq("fundo_perdido", false)
-      .gt("saldo_devedor", 0);
-    const setAbertos = new Set((abertosNomesData || []).map(r => r.cliente_nome.trim().toUpperCase()));
-
-    // 2. Se o usuário selecionou especificamente o card QUITADO
+    // 1. Se o usuário selecionou especificamente o card QUITADO
     if (status === "QUITADO") {
       let qQuit = supabase
         .from("promissorias")
@@ -291,8 +283,13 @@ export default function Promissorias({ isAdmin }: { isAdmin: boolean }) {
       if (filtroCliente) qQuit = qQuit.ilike("cliente_nome", `%${filtroCliente.trim()}%`);
       if (ini) qQuit = qQuit.gte("vencimento", ini);
       if (fim) qQuit = qQuit.lte("vencimento", fim);
-      const { data: qData, error: qErr } = await qQuit.order("vencimento", { ascending: false }).limit(2000);
+
+      const [{ data: abertosNomesData }, { data: qData, error: qErr }] = await Promise.all([
+        supabase.from("promissorias").select("cliente_nome").eq("fundo_perdido", false).gt("saldo_devedor", 0),
+        qQuit.order("vencimento", { ascending: false }).limit(2000),
+      ]);
       if (qErr) { setError(qErr.message); return; }
+      const setAbertos = new Set((abertosNomesData || []).map(r => r.cliente_nome.trim().toUpperCase()));
       // Exclui clientes com débitos em aberto (evita que cliente com parcelas atrasadas ou a vencer apareça no Quitado)
       const limpas = (qData ?? []).filter(r => !setAbertos.has(r.cliente_nome.trim().toUpperCase()));
       setNomesFiltrados(clienteSelecionado ? [clienteSelecionado.trim().toUpperCase()] : null);

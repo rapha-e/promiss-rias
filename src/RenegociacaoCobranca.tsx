@@ -93,25 +93,38 @@ export default function RenegociacaoCobranca({
 
   const hoje = getHojeISO();
 
-  // Carrega todas as promissórias com saldo em aberto OU fundo perdido
+  // Carrega todas as promissórias com saldo em aberto em lotes PARALELOS
   const carregarDados = useCallback(async () => {
     setLoading(true);
-    let todas: Row[] = [];
     const pageSize = 1000;
-    let from = 0;
+    const [b1, b2, b3, b4] = await Promise.all([
+      supabase.from("promissorias").select("*").gt("saldo_devedor", 0).order("vencimento", { ascending: true }).range(0, 999),
+      supabase.from("promissorias").select("*").gt("saldo_devedor", 0).order("vencimento", { ascending: true }).range(1000, 1999),
+      supabase.from("promissorias").select("*").gt("saldo_devedor", 0).order("vencimento", { ascending: true }).range(2000, 2999),
+      supabase.from("promissorias").select("*").gt("saldo_devedor", 0).order("vencimento", { ascending: true }).range(3000, 3999),
+    ]);
 
-    while (true) {
-      const { data, error } = await supabase
-        .from("promissorias")
-        .select("*")
-        .gt("saldo_devedor", 0)
-        .order("vencimento", { ascending: true })
-        .range(from, from + pageSize - 1);
+    const todas: Row[] = [
+      ...((b1.data || []) as Row[]),
+      ...((b2.data || []) as Row[]),
+      ...((b3.data || []) as Row[]),
+      ...((b4.data || []) as Row[]),
+    ];
 
-      if (error || !data) break;
-      todas.push(...(data as Row[]));
-      if (data.length < pageSize) break;
-      from += pageSize;
+    if ((b4.data?.length ?? 0) === pageSize) {
+      let from = 4000;
+      while (true) {
+        const { data, error } = await supabase
+          .from("promissorias")
+          .select("*")
+          .gt("saldo_devedor", 0)
+          .order("vencimento", { ascending: true })
+          .range(from, from + pageSize - 1);
+        if (error || !data) break;
+        todas.push(...(data as Row[]));
+        if (data.length < pageSize) break;
+        from += pageSize;
+      }
     }
 
     setTodasPromissorias(todas);

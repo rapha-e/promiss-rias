@@ -226,76 +226,16 @@ export default function Dashboard({ onNavegarAba }: { onNavegarAba?: (aba: strin
       const lista: RecebimentoRecente[] = [];
       const chavesVistas = new Set<string>();
 
-      // 1. Consulta promissoria_pagamentos com relação a promissorias
+      // Consulta direta às promissórias com baixas registradas em 'origem' (ordenadas pelas mais recentes)
       try {
-        const { data: pags, error: errPags } = await supabase
-          .from("promissoria_pagamentos")
-          .select(`
-            id,
-            promissoria_id,
-            valor_pago,
-            data_pagamento,
-            detalhes,
-            operador_email,
-            promissorias (
-              id,
-              cliente_nome,
-              telefone,
-              parcelas,
-              divida_total,
-              valor_pago,
-              saldo_devedor,
-              origem
-            )
-          `)
-          .order("data_pagamento", { ascending: false })
+        const { data: baixasOrigem } = await supabase
+          .from("promissorias")
+          .select("id, cliente_nome, telefone, parcelas, saldo_devedor, divida_total, valor_pago, origem")
+          .gt("valor_pago", 0)
+          .order("updated_at", { ascending: false })
           .limit(40);
 
-        if (!errPags && pags) {
-          for (const p of pags) {
-            if (p.detalhes && (
-              p.detalhes.includes("Troca por produto") ||
-              p.detalhes.includes("Troca por óculos") ||
-              p.detalhes.includes("Unificação e reparcelamento") ||
-              p.detalhes.includes("REPACTUACAO_BAIXA") ||
-              p.detalhes.includes("Acordo de Repactuação")
-            )) {
-              continue;
-            }
-            const prom = (p.promissorias as any);
-            const nome = prom?.cliente_nome?.trim() || "Cliente";
-            const chave = `${p.promissoria_id}_${p.data_pagamento}_${p.valor_pago}`;
-            if (chavesVistas.has(chave)) continue;
-            chavesVistas.add(chave);
-
-            lista.push({
-              id: p.id,
-              promissoriaId: p.promissoria_id,
-              clienteNome: nome,
-              telefone: prom?.telefone,
-              iniciais: obterIniciaisNome(nome),
-              corAvatar: obterCorAvatar(nome),
-              descricao: deduzirDescricaoRecebimento(p.detalhes, prom?.parcelas, prom?.saldo_devedor),
-              valor: Number(p.valor_pago) || 0,
-              data: p.data_pagamento || new Date().toISOString(),
-              tempoRelativo: formatarTempoRelativo(p.data_pagamento),
-              detalhes: p.detalhes,
-            });
-          }
-        }
-      } catch (_) {}
-
-      // 2. Fallback / Complemento: promissórias com baixas registradas em 'origem'
-      if (lista.length < 15) {
-        try {
-          const { data: baixasOrigem } = await supabase
-            .from("promissorias")
-            .select("id, cliente_nome, telefone, parcelas, saldo_devedor, divida_total, valor_pago, origem")
-            .gt("valor_pago", 0)
-            .order("id", { ascending: false })
-            .limit(30);
-
-          if (baixasOrigem) {
+        if (baixasOrigem) {
             for (const row of baixasOrigem) {
               const nome = row.cliente_nome?.trim() || "Cliente";
               if (row.origem) {
@@ -327,9 +267,8 @@ export default function Dashboard({ onNavegarAba }: { onNavegarAba?: (aba: strin
                 } catch (_) {}
               }
             }
-          }
-        } catch (_) {}
-      }
+        }
+      } catch (_) {}
 
       lista.sort((a, b) => new Date(b.data).getTime() - new Date(a.data).getTime());
       setRecebimentos(lista);
@@ -395,29 +334,28 @@ export default function Dashboard({ onNavegarAba }: { onNavegarAba?: (aba: strin
     setError("");
 
     try {
-      // 1. Resumo agregado via RPC
-      const qResumo = await supabase.rpc("promissorias_resumo");
+      // 1-4. Executa todas as consultas principais em PARALELO para máxima velocidade
+      const [anoAtual, mesAtual] = dataHoje.split("-");
+      const mesAnoFiltro = `${anoAtual}-${mesAtual}`;
+      const pageSize = 1000;
+
+      const [qResumo, b1, b2, b3, b4, qPerdidos, qBaixasOrigem] = await Promise.all([
+        supabase.rpc("promissorias_resumo"),
+        supabase.from("promissorias").select("id, cliente_nome, telefone, saldo_devedor, divida_total, valor_pago, vencimento").eq("fundo_perdido", false).gt("saldo_devedor", 0).range(0, 999),
+        supabase.from("promissorias").select("id, cliente_nome, telefone, saldo_devedor, divida_total, valor_pago, vencimento").eq("fundo_perdido", false).gt("saldo_devedor", 0).range(1000, 1999),
+        supabase.from("promissorias").select("id, cliente_nome, telefone, saldo_devedor, divida_total, valor_pago, vencimento").eq("fundo_perdido", false).gt("saldo_devedor", 0).range(2000, 2999),
+        supabase.from("promissorias").select("id, cliente_nome, telefone, saldo_devedor, divida_total, valor_pago, vencimento").eq("fundo_perdido", false).gt("saldo_devedor", 0).range(3000, 3999),
+        supabase.from("promissorias").select("id, cliente_nome, saldo_devedor, divida_total").eq("fundo_perdido", true),
+        supabase.from("promissorias").select("id, vencimento, origem").ilike("origem", `%${mesAnoFiltro}%`),
+      ]);
+
       if (qResumo.error) throw new Error(qResumo.error.message);
       const res = { ...(qResumo.data as ResumoRPC) };
 
-      // 2. Busca todas as promissórias com saldo em aberto (em lotes)
       const listaAbertas: PromissoriaResumida[] = [];
-      const pageSize = 1000;
-      let from = 0;
-
-      while (true) {
-        const { data, error } = await supabase
-          .from("promissorias")
-          .select("id, cliente_nome, telefone, saldo_devedor, divida_total, valor_pago, vencimento")
-          .eq("fundo_perdido", false)
-          .gt("saldo_devedor", 0)
-          .range(from, from + pageSize - 1);
-
-        if (error) throw new Error(error.message);
-        if (!data || !data.length) break;
-
-        for (const item of data) {
-          const dias = calcularDiasAtraso(dataHoje, item.vencimento);
+      for (const lote of [b1, b2, b3, b4]) {
+        if (lote.error) throw new Error(lote.error.message);
+        for (const item of lote.data ?? []) {
           listaAbertas.push({
             id: item.id,
             cliente_nome: item.cliente_nome || "Sem nome",
@@ -426,94 +364,74 @@ export default function Dashboard({ onNavegarAba }: { onNavegarAba?: (aba: strin
             divida_total: item.divida_total || 0,
             valor_pago: item.valor_pago || 0,
             vencimento: item.vencimento,
-            dias_atraso: dias,
+            dias_atraso: calcularDiasAtraso(dataHoje, item.vencimento),
           });
         }
-
-        if (data.length < pageSize) break;
-        from += pageSize;
       }
 
-      // 3. Busca promissórias em fundo perdido para totalização
-      const { data: dadosPerdidos } = await supabase
-        .from("promissorias")
-        .select("id, cliente_nome, saldo_devedor, divida_total")
-        .eq("fundo_perdido", true);
-
-      // 4. Busca recuperação do mês corrente e categoriza por tempo de atraso (Aging da Recuperação)
-      const pagamentosMap = new Map<string, { valor: number; diasAtraso: number }>();
-      const [anoAtual, mesAtual] = dataHoje.split("-");
-      const mesAnoFiltro = `${anoAtual}-${mesAtual}`;
-      const inicioMesIso = `${anoAtual}-${mesAtual}-01T00:00:00Z`;
-      const proximoAno = Number(mesAtual) === 12 ? Number(anoAtual) + 1 : Number(anoAtual);
-      const proximoMes = Number(mesAtual) === 12 ? 1 : Number(mesAtual) + 1;
-      const inicioProxMesIso = `${proximoAno}-${String(proximoMes).padStart(2, "0")}-01T00:00:00Z`;
-
-      // 4.1 Consulta tabela de pagamentos dedicada (se existir)
-      try {
-        const { data: pags, error: errPags } = await supabase
-          .from("promissoria_pagamentos")
-          .select("promissoria_id, valor_pago, data_pagamento, detalhes, promissorias(vencimento)")
-          .gte("data_pagamento", inicioMesIso)
-          .lt("data_pagamento", inicioProxMesIso);
-
-        if (!errPags && pags) {
-          for (const p of pags) {
-            // Ignora baixas contábeis de troca/repactuação (não representam dinheiro em caixa)
-            if (p.detalhes && (
-              p.detalhes.includes("Troca por produto") ||
-              p.detalhes.includes("Troca por óculos") ||
-              p.detalhes.includes("Unificação e reparcelamento") ||
-              p.detalhes.includes("REPACTUACAO_BAIXA") ||
-              p.detalhes.includes("Acordo de Repactuação")
-            )) {
-              continue;
-            }
-            const key = `${p.promissoria_id}_${p.data_pagamento}_${p.valor_pago}`;
-            const dtPag = new Date((p.data_pagamento || "").slice(0, 10) + "T00:00:00Z").getTime();
-            const venc = (p.promissorias as any)?.vencimento;
-            const dtVenc = venc ? new Date(venc + "T00:00:00Z").getTime() : 0;
-            const diasAtraso = dtVenc ? Math.round((dtPag - dtVenc) / 86400000) : 0;
-            pagamentosMap.set(key, { valor: p.valor_pago || 0, diasAtraso });
+      // Caso existam mais de 4.000 parcelas em aberto, busca páginas extras
+      if ((b4.data?.length ?? 0) === pageSize) {
+        let from = 4000;
+        while (true) {
+          const { data, error } = await supabase
+            .from("promissorias")
+            .select("id, cliente_nome, telefone, saldo_devedor, divida_total, valor_pago, vencimento")
+            .eq("fundo_perdido", false)
+            .gt("saldo_devedor", 0)
+            .range(from, from + pageSize - 1);
+          if (error) throw new Error(error.message);
+          if (!data || !data.length) break;
+          for (const item of data) {
+            listaAbertas.push({
+              id: item.id,
+              cliente_nome: item.cliente_nome || "Sem nome",
+              telefone: item.telefone || "",
+              saldo_devedor: item.saldo_devedor || 0,
+              divida_total: item.divida_total || 0,
+              valor_pago: item.valor_pago || 0,
+              vencimento: item.vencimento,
+              dias_atraso: calcularDiasAtraso(dataHoje, item.vencimento),
+            });
           }
+          if (data.length < pageSize) break;
+          from += pageSize;
         }
-      } catch (_) {}
+      }
 
-      // 4.2 Consulta promissórias com baixas registradas em 'origem' no mês corrente
-      try {
-        const { data: baixasOrigem, error: errOrigem } = await supabase
-          .from("promissorias")
-          .select("id, vencimento, origem")
-          .ilike("origem", `%${mesAnoFiltro}%`);
+      const dadosPerdidos = qPerdidos.data;
 
-        if (!errOrigem && baixasOrigem) {
-          for (const row of baixasOrigem) {
-            if (!row.origem) continue;
-            try {
-              const parsed = JSON.parse(row.origem);
-              if (Array.isArray(parsed)) {
-                for (const item of parsed) {
-                  if (item.data && typeof item.data === "string" && item.data.startsWith(mesAnoFiltro)) {
-                    // Ignora baixas contábeis por novação/repactuação de dívida (sem entrada em dinheiro)
-                    if (item.acordo?.tipo === "REPACTUACAO_BAIXA" || item.acordo?.tipo === "TROCA_PRODUTO_MENOR_VALOR" || item.acordo?.tipo === "TROCA_PRODUTO" || (typeof item.detalhes === "string" && (item.detalhes.includes("Acordo de Repactuação") || item.detalhes.includes("Troca por produto") || item.detalhes.includes("Troca por óculos") || item.detalhes.includes("Unificação e reparcelamento")))) {
-                      continue;
-                    }
-                    const val = item.valor || 0;
-                    if (val <= 0) continue;
-                    const key = `${row.id}_${item.data}_${val}`;
-                    if (!pagamentosMap.has(key)) {
-                      const dtPag = new Date(item.data.slice(0, 10) + "T00:00:00Z").getTime();
-                      const dtVenc = row.vencimento ? new Date(row.vencimento + "T00:00:00Z").getTime() : 0;
-                      const diasAtraso = dtVenc ? Math.round((dtPag - dtVenc) / 86400000) : 0;
-                      pagamentosMap.set(key, { valor: val, diasAtraso });
-                    }
+      // 4. Processa recuperação do mês corrente a partir de 'origem'
+      const pagamentosMap = new Map<string, { valor: number; diasAtraso: number }>();
+      const baixasOrigem = qBaixasOrigem.data;
+      const errOrigem = qBaixasOrigem.error;
+
+      if (!errOrigem && baixasOrigem) {
+        for (const row of baixasOrigem) {
+          if (!row.origem) continue;
+          try {
+            const parsed = JSON.parse(row.origem);
+            if (Array.isArray(parsed)) {
+              for (const item of parsed) {
+                if (item.data && typeof item.data === "string" && item.data.startsWith(mesAnoFiltro)) {
+                  // Ignora baixas contábeis por novação/repactuação de dívida (sem entrada em dinheiro)
+                  if (item.acordo?.tipo === "REPACTUACAO_BAIXA" || item.acordo?.tipo === "TROCA_PRODUTO_MENOR_VALOR" || item.acordo?.tipo === "TROCA_PRODUTO" || (typeof item.detalhes === "string" && (item.detalhes.includes("Acordo de Repactuação") || item.detalhes.includes("Troca por produto") || item.detalhes.includes("Troca por óculos") || item.detalhes.includes("Unificação e reparcelamento")))) {
+                    continue;
+                  }
+                  const val = item.valor || 0;
+                  if (val <= 0) continue;
+                  const key = `${row.id}_${item.data}_${val}`;
+                  if (!pagamentosMap.has(key)) {
+                    const dtPag = new Date(item.data.slice(0, 10) + "T00:00:00Z").getTime();
+                    const dtVenc = row.vencimento ? new Date(row.vencimento + "T00:00:00Z").getTime() : 0;
+                    const diasAtraso = dtVenc ? Math.round((dtPag - dtVenc) / 86400000) : 0;
+                    pagamentosMap.set(key, { valor: val, diasAtraso });
                   }
                 }
               }
-            } catch (_) {}
-          }
+            }
+          } catch (_) {}
         }
-      } catch (_) {}
+      }
 
       let totalCaixa = 0;
       let totalInadimplencia = 0;
