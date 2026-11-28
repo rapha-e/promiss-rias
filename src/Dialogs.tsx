@@ -706,16 +706,6 @@ export function Editor({
           .eq("id", pRow.id);
 
         if (errUpd) throw new Error(`Erro ao baixar parcela #${pRow.id}: ${errUpd.message}`);
-
-        // NOTA DE AUDITORIA: Não insere em promissoria_pagamentos porque não houve entrada física de dinheiro no caixa (é novação/troca contábil).
-        try {
-          // Remove qualquer lançamento de pagamento indevido prévio desta promissória baixada por repactuação
-          await supabase
-            .from("promissoria_pagamentos")
-            .delete()
-            .eq("promissoria_id", pRow.id)
-            .ilike("detalhes", "%Troca por produto%");
-        } catch (_) {}
       }
 
       // 1.1 Parcelas do mesmo carnê/compra que já estavam quitadas anteriormente:
@@ -820,20 +810,6 @@ export function Editor({
         .select("id");
 
       if (errIns) throw new Error("Erro ao criar novas promissórias: " + errIns.message);
-
-      // 3. Registrar entrada no caixa / promissoria_pagamentos se houver
-      if (valorEntradaUnificacaoNum > 0 && novasGravadas && novasGravadas.length > 0) {
-        try {
-          await supabase.from("promissoria_pagamentos").insert({
-            promissoria_id: novasGravadas[0].id,
-            valor_pago: valorEntradaUnificacaoNum,
-            operador_email: operadorEmail,
-            operador_id: operadorId,
-            data_pagamento: agoraIso,
-            detalhes: `Sinal de Entrada (${money(valorEntradaUnificacaoNum)}) recebido no ato da ${tipoAjusteUnificacao === "troca_menor_valor" ? "troca de produto" : "unificação"} em ${qtdParcelasUnificacao}x.`,
-          });
-        } catch (_) {}
-      }
 
       setBusy(false);
       alert(
@@ -2022,29 +1998,6 @@ export function WhatsDialog({
   const [avisoSucessoTel, setAvisoSucessoTel] = useState("");
   const [ultimoContatoHoje, setUltimoContatoHoje] = useState<{ hora: string; email?: string } | null>(null);
 
-  // Verifica se o cliente já foi contatado hoje para evitar abordagens repetidas
-  useEffect(() => {
-    let cancel = false;
-    const h = hoje();
-    const carregarUltimoContato = async () => {
-      try {
-        const { data } = await supabase
-          .from("cobranca_interacoes")
-          .select("created_at, usuario_email")
-          .ilike("cliente_nome", nome)
-          .gte("created_at", `${h}T00:00:00`)
-          .order("created_at", { ascending: false })
-          .limit(1);
-        if (cancel || !data || data.length === 0) return;
-        const d = new Date(data[0].created_at);
-        const hora = d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
-        setUltimoContatoHoje({ hora, email: data[0].usuario_email || undefined });
-      } catch (_) {}
-    };
-    carregarUltimoContato();
-    return () => { cancel = true; };
-  }, [nome]);
-
   // Busca sempre o telefone mais recente salvo para este cliente no banco
   useEffect(() => {
     let cancel = false;
@@ -2094,19 +2047,6 @@ export function WhatsDialog({
     if (houveAlteracaoTel) {
       salvarTelefoneNoBanco(telInput);
     }
-    // Trilha de auditoria da cobrança (P1.1 e P1.4 da Auditoria)
-    try {
-      supabase.auth.getUser().then(({ data: userData }) => {
-        supabase.from("cobranca_interacoes").insert({
-          cliente_nome: nome,
-          telefone: telInput,
-          canal: "WHATSAPP",
-          mensagem: msg,
-          usuario_id: userData?.user?.id || null,
-          usuario_email: userData?.user?.email || null,
-        }).then(() => {});
-      });
-    } catch (_) {}
   };
 
   return (
@@ -2371,24 +2311,8 @@ export function FichaCliente({
   }, [cliente]);
 
   const carregarHistoricoCobrancas = useCallback(async () => {
-    try {
-      const { data } = await supabase
-        .from("cobranca_interacoes")
-        .select("id, created_at, canal, usuario_email, mensagem")
-        .ilike("cliente_nome", cliente)
-        .order("created_at", { ascending: false })
-        .limit(10);
-      if (data) {
-        setHistoricoCobrancas(data.map(h => ({
-          id: h.id,
-          data: h.created_at,
-          canal: h.canal || "WHATSAPP",
-          usuario: h.usuario_email || "Operador",
-          msg: h.mensagem || "",
-        })));
-      }
-    } catch (_) {}
-  }, [cliente]);
+    // Tabela cobranca_interacoes não utilizada nesta instância
+  }, []);
 
   const load = useCallback(async () => {
     const { data, error } = await supabase.rpc("cliente_promissorias", { p_cliente: cliente });
@@ -3660,19 +3584,6 @@ export function BaixaDialog({
       });
       const origemComLogs = JSON.stringify(logsArray);
 
-      // 1. Tentar gravar na tabela dedicada promissoria_pagamentos para a parcela atual
-      const valorPagoNestaPromissoria = Math.min(V, row.saldo_devedor);
-      try {
-        await supabase.from("promissoria_pagamentos").insert({
-          promissoria_id: row.id,
-          valor_pago: (modoDiferenca === "abater_padrao" && V > row.saldo_devedor) ? valorPagoNestaPromissoria : V,
-          operador_email: operadorEmail,
-          operador_id: operadorId,
-          data_pagamento: agoraIso,
-          detalhes: detalhesOp,
-        });
-      } catch (_) {}
-
       if (temRateio) {
         // Quitar a promissória atual com o valor recebido nesta baixa
         const novaDividaAtual = row.valor_pago + V;
@@ -3750,47 +3661,19 @@ export function BaixaDialog({
               })
               .eq("id", item.id);
             if (errFilha) throw new Error(`Erro ao abater da parcela ${item.parcelas}: ` + errFilha.message);
-
-            try {
-              await supabase.from("promissoria_pagamentos").insert({
-                promissoria_id: item.id,
-                valor_pago: item.valorAbatido,
-                operador_email: operadorEmail,
-                operador_id: operadorId,
-                data_pagamento: agoraIso,
-                detalhes: detalheItem,
-              });
-            } catch (_) {}
           }
         }
       } else {
         // Abate parcial da parcela atual (sem recalcular) ou quitação com valor exato
-        // Tenta executar via RPC transacional atômica (P0.3 da Auditoria)
-        let usouRpc = false;
-        try {
-          const { data: rpcRes, error: rpcErr } = await supabase.rpc("registrar_baixa_pagamento", {
-            p_promissoria_id: row.id,
-            p_valor: V,
-            p_data: agoraIso,
-            p_detalhes: detalhesOp,
-            p_operador_email: operadorEmail,
-          });
-          if (!rpcErr && rpcRes?.sucesso) {
-            usouRpc = true;
-          }
-        } catch (_) {}
-
-        if (!usouRpc) {
-          const novoPago = row.valor_pago + V;
-          const { error } = await supabase
-            .from("promissorias")
-            .update({
-              valor_pago: novoPago,
-              origem: origemComLogs,
-            })
-            .eq("id", row.id);
-          if (error) throw new Error(error.message);
-        }
+        const novoPago = row.valor_pago + V;
+        const { error } = await supabase
+          .from("promissorias")
+          .update({
+            valor_pago: novoPago,
+            origem: origemComLogs,
+          })
+          .eq("id", row.id);
+        if (error) throw new Error(error.message);
       }
 
       // Calcular saldo restante e gerar mensagem de comprovante para o WhatsApp
@@ -4493,28 +4376,7 @@ export function LogDialog({
         detalhes?: string;
       }[] = [];
 
-      // 1. Tentar ler da tabela promissoria_pagamentos
-      try {
-        const { data, error } = await supabase
-          .from("promissoria_pagamentos")
-          .select("*")
-          .eq("promissoria_id", row.id)
-          .order("data_pagamento", { ascending: false });
-
-        if (!error && data && data.length > 0) {
-          for (const p of data) {
-            lista.push({
-              id: p.id,
-              data: p.data_pagamento || p.created_at,
-              valor: p.valor_pago,
-              operador: p.operador_email || "Operador",
-              detalhes: p.detalhes,
-            });
-          }
-        }
-      } catch (_) {}
-
-      // 2. Tentar ler do JSON armazenado em row.origem
+      // Ler logs do JSON armazenado em row.origem
       if (row.origem) {
         try {
           const parsed = JSON.parse(row.origem);
@@ -4846,385 +4708,6 @@ export function DesmembrarDialog({
           </div>
         </div>
       </div>
-    </Painel>
-  );
-}
-
-/**
- * Assistente de Varredura do Sistema: identifica carnês agrupados (NX) que geram falsas pendências
- * e permite desmembrá-los individualmente ou em lote com 1 clique.
- */
-export function VarreduraParcelasDialog({
-  onClose,
-  onDone,
-}: {
-  onClose: () => void;
-  onDone: () => void;
-}) {
-  const [loading, setLoading] = useState(true);
-  const [carnes, setCarnes] = useState<Row[]>([]);
-  const [busca, setBusca] = useState("");
-  const [processandoLote, setProcessandoLote] = useState(false);
-  const [progresso, setProgresso] = useState<{ total: number; atual: number; sucesso: number; erros: number } | null>(null);
-  const [desmembrarIndividual, setDesmembrarIndividual] = useState<Row | null>(null);
-  const [sucessoMsg, setSucessoMsg] = useState("");
-
-  const carregarCarnes = useCallback(async () => {
-    setLoading(true);
-    setSucessoMsg("");
-    try {
-      // Buscar promissórias em aberto
-      const { data, error } = await supabase
-        .from("promissorias")
-        .select("*")
-        .gt("saldo_devedor", 0)
-        .order("vencimento", { ascending: true });
-
-      if (error) throw error;
-
-      // Filtrar apenas as que são carnês agrupados NX (ex: 2X, 3X, 8X...)
-      const agrupados = (data || []).filter(r => {
-        if (r.fundo_perdido) return false;
-        const info = extrairInfoParcelas(r.parcelas);
-        return info.ehCarnetAgrupado && info.totalParcelas > 1;
-      });
-
-      setCarnes(agrupados as Row[]);
-    } catch (e: any) {
-      console.error("Erro ao carregar carnês:", e);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    carregarCarnes();
-  }, [carregarCarnes]);
-
-  // Estatísticas calculadas
-  const stats = useMemo(() => {
-    let falsasPendencias = 0;
-    let totalDivida = 0;
-    let totalPago = 0;
-    let totalSaldo = 0;
-
-    carnes.forEach(c => {
-      totalDivida += c.divida_total;
-      totalPago += c.valor_pago;
-      totalSaldo += c.saldo_devedor;
-
-      const vencReal = obterVencimentoEfetivo(c);
-      const hj = hoje();
-      // Se a data original do carnê venceu, mas a data real com os pagamentos já feitos ainda NÃO venceu
-      if (c.vencimento && c.vencimento < hj && vencReal && vencReal >= hj) {
-        falsasPendencias++;
-      }
-    });
-
-    return {
-      totalCarnes: carnes.length,
-      falsasPendencias,
-      totalDivida,
-      totalPago,
-      totalSaldo,
-    };
-  }, [carnes]);
-
-  const filtrados = useMemo(() => {
-    const q = busca.trim().toLowerCase();
-    if (!q) return carnes;
-    return carnes.filter(c =>
-      c.cliente_nome.toLowerCase().includes(q) ||
-      (c.telefone && c.telefone.includes(q)) ||
-      (c.parcelas && c.parcelas.toLowerCase().includes(q))
-    );
-  }, [carnes, busca]);
-
-  // Desmembramento de um único registro
-  const executarDesmembramento = async (row: Row) => {
-    const parcelas = gerarParcelasDesmembradas(row);
-    if (parcelas.length <= 1) return false;
-
-    // 1. Atualizar parcela 1
-    const p1 = parcelas[0];
-    const { error: err1 } = await supabase
-      .from("promissorias")
-      .update({
-        parcelas: p1.parcelas,
-        divida_total: p1.divida_total,
-        valor_pago: p1.valor_pago,
-        vencimento: p1.vencimento,
-      })
-      .eq("id", row.id);
-
-    if (err1) throw err1;
-
-    // 2. Inserir demais parcelas
-    const demais = parcelas.slice(1).map(p => {
-      return {
-        cliente_nome: p.cliente_nome,
-        telefone: p.telefone,
-        divida_total: p.divida_total,
-        valor_pago: p.valor_pago,
-        parcelas: p.parcelas,
-        vencimento: p.vencimento,
-        origem: `DESMEMBRADO DO ID #${row.id} (${row.parcelas})`,
-        fundo_perdido: false,
-        fundo_perdido_motivo: null,
-        fundo_perdido_em: null,
-      };
-    });
-
-    const { error: err2 } = await supabase.from("promissorias").insert(demais);
-    if (err2) throw err2;
-
-    return true;
-  };
-
-  // Desmembramento em lote
-  const handleDesmembrarEmLote = async () => {
-    if (carnes.length === 0) return;
-    const ok = window.confirm(
-      `Deseja desmembrar todos os ${carnes.length} carnês agrupados em parcelas mensais individuais?\n\nEsta operação regulariza os vencimentos mês a mês e remove pendências falsas de clientes que estão em dia.`
-    );
-    if (!ok) return;
-
-    setProcessandoLote(true);
-    let sucesso = 0;
-    let erros = 0;
-    const total = carnes.length;
-    setProgresso({ total, atual: 0, sucesso: 0, erros: 0 });
-
-    for (let i = 0; i < total; i++) {
-      const c = carnes[i];
-      try {
-        await executarDesmembramento(c);
-        sucesso++;
-      } catch (e) {
-        console.error(`Erro ao desmembrar carnê #${c.id}:`, e);
-        erros++;
-      }
-      setProgresso({ total, atual: i + 1, sucesso, erros });
-    }
-
-    setProcessandoLote(false);
-    setSucessoMsg(`🎉 Operação concluída com sucesso! ${sucesso} carnê(s) foram desmembrados em parcelas mensais.`);
-    await carregarCarnes();
-    onDone();
-  };
-
-  return (
-    <Painel onClose={onClose} wide>
-      <div style={{ padding: 22, display: "grid", gap: 16 }}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "start", flexWrap: "wrap", gap: 10 }}>
-          <div>
-            <h2 style={{ margin: 0, fontSize: 20, color: "var(--ink)", display: "flex", alignItems: "center", gap: 8 }}>
-              <span>🔍</span> Varredura de Carnês e Parcelamento
-            </h2>
-            <div className="sub" style={{ marginTop: 4 }}>
-              Auditoria de promissórias agrupadas (ex: 8X) que necessitam de parcelamento mensal para evitar falsas pendências.
-            </div>
-          </div>
-          <div style={{ display: "flex", gap: 8 }}>
-            <button
-              className="btn"
-              onClick={handleDesmembrarEmLote}
-              disabled={loading || processandoLote || carnes.length === 0}
-              style={{ background: "var(--brand)", color: "#fff", display: "flex", alignItems: "center", gap: 6 }}
-            >
-              <span>⚡</span> Desmembrar Todos ({carnes.length})
-            </button>
-            <button className="btn ghost" onClick={onClose} disabled={processandoLote}>Fechar</button>
-          </div>
-        </div>
-
-        {sucessoMsg && (
-          <div style={{
-            background: "rgba(10, 124, 76, 0.12)",
-            color: "var(--brand)",
-            border: "1px solid var(--brand)",
-            borderRadius: 8,
-            padding: "12px 16px",
-            fontWeight: 600,
-            fontSize: 14,
-          }}>
-            {sucessoMsg}
-          </div>
-        )}
-
-        {processandoLote && progresso && (
-          <div style={{
-            background: "var(--soft)",
-            border: "1px solid var(--line)",
-            borderRadius: 8,
-            padding: 16,
-            display: "grid",
-            gap: 8,
-          }}>
-            <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, fontWeight: 600 }}>
-              <span>Desmembrando carnês em parcelas mensais...</span>
-              <span>{progresso.atual} de {progresso.total} ({Math.round((progresso.atual / progresso.total) * 100)}%)</span>
-            </div>
-            <div style={{ width: "100%", height: 10, background: "var(--line)", borderRadius: 5, overflow: "hidden" }}>
-              <div
-                style={{
-                  width: `${(progresso.atual / progresso.total) * 100}%`,
-                  height: "100%",
-                  background: "var(--brand)",
-                  transition: "width 0.2s ease",
-                }}
-              />
-            </div>
-            <div style={{ fontSize: 12, color: "var(--mut)" }}>
-              {progresso.sucesso} processados com sucesso · {progresso.erros} erros
-            </div>
-          </div>
-        )}
-
-        <div className="kpis" style={{ margin: 0 }}>
-          <div className="card">
-            <small>Carnês agrupados</small>
-            <b>{stats.totalCarnes}</b>
-            <span className="ksub">promissórias com formato NX</span>
-          </div>
-          <div className="card" style={{ borderLeft: "4px solid #b42318" }}>
-            <small>Falsas pendências (em dia)</small>
-            <b style={{ color: stats.falsasPendencias > 0 ? "#b42318" : "var(--brand)" }}>
-              {stats.falsasPendencias} clientes
-            </b>
-            <span className="ksub">em dia, mas marcados com atraso</span>
-          </div>
-          <div className="card">
-            <small>Já pago nesses carnês</small>
-            <b style={{ color: "var(--brand)" }}>{money(stats.totalPago)}</b>
-            <span className="ksub">total amortizado pelos clientes</span>
-          </div>
-          <div className="card hl">
-            <small>Saldo a receber</small>
-            <b>{money(stats.totalSaldo)}</b>
-            <span className="ksub">distribuído nos meses futuros</span>
-          </div>
-        </div>
-
-        <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
-          <input
-            type="search"
-            placeholder="Filtrar por nome do cliente ou telefone..."
-            value={busca}
-            onChange={e => setBusca(e.target.value)}
-            style={{ maxWidth: 360 }}
-          />
-          <span className="sub" style={{ fontSize: 12 }}>
-            Mostrando <b>{filtrados.length}</b> de <b>{carnes.length}</b> registros
-          </span>
-        </div>
-
-        <div className="wrap" style={{ maxHeight: 380, overflowY: "auto" }}>
-          <table style={{ width: "100%" }}>
-            <thead>
-              <tr>
-                <th>Cliente / Telefone</th>
-                <th>Carnê</th>
-                <th>1º Vencimento</th>
-                <th>Próx. Venc. Real</th>
-                <th className="n">Dívida Total</th>
-                <th className="n">Já Pago</th>
-                <th className="n">Saldo</th>
-                <th>Diagnóstico</th>
-                <th style={{ textAlign: "right" }}>Ação</th>
-              </tr>
-            </thead>
-            <tbody>
-              {loading ? (
-                <tr>
-                  <td colSpan={9} style={{ textAlign: "center", padding: 30, color: "var(--mut)" }}>
-                    Carregando carnês do sistema...
-                  </td>
-                </tr>
-              ) : filtrados.length === 0 ? (
-                <tr>
-                  <td colSpan={9} style={{ textAlign: "center", padding: 30, color: "var(--mut)" }}>
-                    {busca ? "Nenhum carnê corresponde à busca." : "Nenhum carnê agrupado pendente encontrado!"}
-                  </td>
-                </tr>
-              ) : (
-                filtrados.map(c => {
-                  const vencReal = obterVencimentoEfetivo(c);
-                  const hj = hoje();
-                  const falsoVencido = c.vencimento && c.vencimento < hj && vencReal && vencReal >= hj;
-
-                  return (
-                    <tr key={c.id}>
-                      <td>
-                        <div style={{ fontWeight: 600 }}>{c.cliente_nome}</div>
-                        <div className="sub mono" style={{ fontSize: 11 }}>{c.telefone || "Sem telefone"}</div>
-                      </td>
-                      <td className="mono"><b>{c.parcelas}</b></td>
-                      <td className="mono">{dt(c.vencimento)}</td>
-                      <td className="mono">
-                        <span style={{
-                          color: falsoVencido ? "var(--brand)" : "inherit",
-                          fontWeight: falsoVencido ? 700 : 500,
-                        }}>
-                          {dt(vencReal)}
-                        </span>
-                      </td>
-                      <td className="n">{money(c.divida_total)}</td>
-                      <td className="n" style={{ color: c.valor_pago > 0 ? "var(--brand)" : "inherit" }}>
-                        {money(c.valor_pago)}
-                      </td>
-                      <td className="n"><b>{money(c.saldo_devedor)}</b></td>
-                      <td>
-                        {falsoVencido ? (
-                          <span
-                            className="pill p-pago"
-                            style={{ background: "rgba(10, 124, 76, 0.12)", color: "var(--brand)", fontSize: 11 }}
-                            title="O cliente já pagou as parcelas que venceram e está rigorosamente EM DIA. A pendência é falsa devido ao carnê estar agrupado."
-                          >
-                            ⭐ Em dia (Falso atraso)
-                          </span>
-                        ) : (
-                          <StatusPill r={c} />
-                        )}
-                      </td>
-                      <td className="acts">
-                        <button
-                          className="ed"
-                          onClick={() => setDesmembrarIndividual(c)}
-                          disabled={processandoLote}
-                          style={{ color: "var(--brand)", fontWeight: 600 }}
-                          title="Desmembrar este carnê em parcelas mensais"
-                        >
-                          Desmembrar
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
-
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-          <span className="sub" style={{ fontSize: 12 }}>
-            💡 Dica: Após desmembrar, cada parcela terá seu próprio vencimento mês a mês e o score do cliente refletirá a pontualidade real.
-          </span>
-          <button className="btn ghost" onClick={onClose} disabled={processandoLote}>Fechar</button>
-        </div>
-      </div>
-
-      {desmembrarIndividual && (
-        <DesmembrarDialog
-          row={desmembrarIndividual}
-          onClose={() => setDesmembrarIndividual(null)}
-          onSaved={() => {
-            setDesmembrarIndividual(null);
-            carregarCarnes();
-            onDone();
-          }}
-        />
-      )}
     </Painel>
   );
 }

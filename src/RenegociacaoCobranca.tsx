@@ -402,20 +402,6 @@ export default function RenegociacaoCobranca({
     const url = linkWhatsApp(item.telefoneFormatado, msg);
     window.open(url, "_blank");
 
-    // Trilha de auditoria da cobrança (P1.1 e P1.4 da Auditoria)
-    try {
-      supabase.auth.getUser().then(({ data: userData }) => {
-        supabase.from("cobranca_interacoes").insert({
-          cliente_nome: item.cliente,
-          telefone: item.telefoneOriginal || item.telefoneFormatado,
-          canal: "WHATSAPP",
-          mensagem: msg,
-          usuario_id: userData?.user?.id || null,
-          usuario_email: userData?.user?.email || null,
-        }).then(() => {});
-      });
-    } catch (_) {}
-
     const chave = item.cliente.trim().toUpperCase();
     setEstadosEnvio(prev => ({ ...prev, [chave]: "enviado" }));
 
@@ -1402,31 +1388,6 @@ export default function RenegociacaoCobranca({
                         .eq("id", p.id);
 
                       if (errUpd) throw new Error(`Erro ao baixar título #${p.id}: ${errUpd.message}`);
-
-                      // 2.3 Grava auditoria na tabela promissoria_pagamentos
-                      try {
-                        await supabase.from("promissoria_pagamentos").insert({
-                          promissoria_id: p.id,
-                          valor_pago: p.saldo_devedor,
-                          operador_email: operadorEmail,
-                          operador_id: operadorId,
-                          data_pagamento: agoraIso,
-                          detalhes: detalhesLogAcordo,
-                        });
-                      } catch (ePay) {
-                        console.warn("Aviso ao gravar promissoria_pagamentos:", ePay);
-                      }
-
-                      // 2.4 Grava evento em promissoria_eventos se existir
-                      try {
-                        await supabase.from("promissoria_eventos").insert({
-                          promissoria_id: p.id,
-                          tipo: "BAIXA",
-                          motivo: `Repactuado em ${parcelasQtd}x. ${detalhesLogAcordo.slice(0, 200)}`,
-                          saldo_na_data: p.saldo_devedor,
-                          usuario_id: operadorId,
-                        });
-                      } catch (_) {}
                     }
 
                     // 3. Gerar as novas promissórias com divisão centavo a centavo e log gravado
@@ -1476,20 +1437,6 @@ export default function RenegociacaoCobranca({
                       .select("id");
 
                     if (errIns) throw new Error("Erro ao gerar novas promissórias: " + errIns.message);
-
-                    // 4. Se houver entrada > 0, registrar o pagamento em promissoria_pagamentos
-                    if (simulacao.entradaReal > 0 && dadosNovos && dadosNovos.length > 0) {
-                      try {
-                        await supabase.from("promissoria_pagamentos").insert({
-                          promissoria_id: dadosNovos[0].id,
-                          valor_pago: simulacao.entradaReal,
-                          operador_email: operadorEmail,
-                          operador_id: operadorId,
-                          data_pagamento: agoraIso,
-                          detalhes: `Sinal de Entrada (${money(simulacao.entradaReal)}) recebido no ato da repactuação em ${parcelasQtd}x.`,
-                        });
-                      } catch (_) {}
-                    }
 
                     alert(
                       `✅ Acordo formalizado com sucesso no sistema!\n\n` +

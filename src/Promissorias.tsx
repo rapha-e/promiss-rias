@@ -5,7 +5,7 @@ import {
   agruparClientesParaListagem, obterPromessasPagamento,
 } from "./lib";
 import type { Row, Status, ClienteConsolidado } from "./lib";
-import { Editor, FichaCliente, PerdidoDialog, StatusPill, VencCell, WhatsDialog, BaixaDialog, LogDialog, DesmembrarDialog, VarreduraParcelasDialog } from "./Dialogs";
+import { Editor, FichaCliente, PerdidoDialog, StatusPill, VencCell, WhatsDialog, BaixaDialog, LogDialog, DesmembrarDialog } from "./Dialogs";
 
 type Resumo = {
   total: number; divida: number; pago: number; saldo: number; perdido: number; status: Record<Status, number>;
@@ -117,7 +117,6 @@ export default function Promissorias({ isAdmin }: { isAdmin: boolean }) {
   const [whats, setWhats] = useState<Row | null>(null);
   const [fichaCliente, setFichaCliente] = useState<{ cliente: string; telefone?: string } | null>(null);
   const [desmembrarRow, setDesmembrarRow] = useState<Row | null>(null);
-  const [varreduraOpen, setVarreduraOpen] = useState(false);
   const [modoPrivacidade, setModoPrivacidade] = useState(false);
   const [error, setError] = useState("");
   const [sugestoesBusca, setSugestoesBusca] = useState<string[]>([]);
@@ -544,89 +543,76 @@ export default function Promissorias({ isAdmin }: { isAdmin: boolean }) {
     return sortedClientes.slice(page * PS, (page + 1) * PS);
   }, [sortedClientes, page]);
 
-  // Carrega a classificação real/completa dos clientes presentes na página
+  // Calcula a classificação dos clientes diretamente em memória a partir de rows (0 requisições extras)
   useEffect(() => {
     if (rows.length === 0) {
       setClientScores({});
       return;
     }
-    const uniqueNames = Array.from(new Set(rows.map(r => r.cliente_nome?.trim()).filter(Boolean))) as string[];
-    if (uniqueNames.length === 0) return;
+    const h = hoje();
+    const grouped: Record<string, { temFundoPerdido: boolean; temVencido: boolean; maxDiasAtraso: number; temAberto: boolean }> = {};
 
-    let cancel = false;
-    supabase
-      .from("promissorias")
-      .select("cliente_nome, saldo_devedor, vencimento, fundo_perdido")
-      .in("cliente_nome", uniqueNames)
-      .then(({ data, error }) => {
-        if (cancel || error || !data) return;
-        const h = hoje();
-        const grouped: Record<string, { temFundoPerdido: boolean; temVencido: boolean; maxDiasAtraso: number; temAberto: boolean }> = {};
-
-        for (const row of data) {
-          const key = (row.cliente_nome || "").trim().toUpperCase();
-          if (!key) continue;
-          if (!grouped[key]) {
-            grouped[key] = { temFundoPerdido: false, temVencido: false, maxDiasAtraso: 0, temAberto: false };
-          }
-          if (row.fundo_perdido) grouped[key].temFundoPerdido = true;
-          if ((row.saldo_devedor ?? 0) > 0) {
-            grouped[key].temAberto = true;
-            if (row.vencimento && row.vencimento < h) {
-              grouped[key].temVencido = true;
-              const d = diffDias(h, row.vencimento);
-              if (d > grouped[key].maxDiasAtraso) {
-                grouped[key].maxDiasAtraso = d;
-              }
-            }
+    for (const row of rows) {
+      const key = (row.cliente_nome || "").trim().toUpperCase();
+      if (!key) continue;
+      if (!grouped[key]) {
+        grouped[key] = { temFundoPerdido: false, temVencido: false, maxDiasAtraso: 0, temAberto: false };
+      }
+      if (row.fundo_perdido) grouped[key].temFundoPerdido = true;
+      if ((row.saldo_devedor ?? 0) > 0) {
+        grouped[key].temAberto = true;
+        if (row.vencimento && row.vencimento < h) {
+          grouped[key].temVencido = true;
+          const d = diffDias(h, row.vencimento);
+          if (d > grouped[key].maxDiasAtraso) {
+            grouped[key].maxDiasAtraso = d;
           }
         }
+      }
+    }
 
-        const res: Record<string, { selo: string; rotulo: string; cor: string; bgCor: string }> = {};
-        for (const [key, st] of Object.entries(grouped)) {
-          if (st.temFundoPerdido) {
-            res[key] = {
-              selo: "⛔ Fundo Perdido",
-              rotulo: "Fundo Perdido",
-              cor: "#64748b",
-              bgCor: "rgba(100, 116, 139, 0.15)",
-            };
-          } else if (st.temVencido) {
-            if (st.maxDiasAtraso <= 60) {
-              res[key] = {
-                selo: "🟡 Em Atraso",
-                rotulo: `Em Atraso (${st.maxDiasAtraso}d)`,
-                cor: "var(--warn)",
-                bgCor: "rgba(217, 119, 6, 0.12)",
-              };
-            } else {
-              res[key] = {
-                selo: "🔴 Risco Alto",
-                rotulo: `Risco Alto (${st.maxDiasAtraso}d)`,
-                cor: "var(--bad)",
-                bgCor: "rgba(180, 35, 24, 0.12)",
-              };
-            }
-          } else if (st.temAberto) {
-            res[key] = {
-              selo: "🟡 Regular",
-              rotulo: "Regular / Em dia",
-              cor: "var(--warn)",
-              bgCor: "rgba(217, 119, 6, 0.12)",
-            };
-          } else {
-            res[key] = {
-              selo: "🟢 Diamante",
-              rotulo: "Cliente Diamante (Quitado)",
-              cor: "var(--brand)",
-              bgCor: "rgba(10, 124, 76, 0.12)",
-            };
-          }
+    const res: Record<string, { selo: string; rotulo: string; cor: string; bgCor: string }> = {};
+    for (const [key, st] of Object.entries(grouped)) {
+      if (st.temFundoPerdido) {
+        res[key] = {
+          selo: "⛔ Fundo Perdido",
+          rotulo: "Fundo Perdido",
+          cor: "#64748b",
+          bgCor: "rgba(100, 116, 139, 0.15)",
+        };
+      } else if (st.temVencido) {
+        if (st.maxDiasAtraso <= 60) {
+          res[key] = {
+            selo: "🟡 Em Atraso",
+            rotulo: `Em Atraso (${st.maxDiasAtraso}d)`,
+            cor: "var(--warn)",
+            bgCor: "rgba(217, 119, 6, 0.12)",
+          };
+        } else {
+          res[key] = {
+            selo: "🔴 Risco Alto",
+            rotulo: `Risco Alto (${st.maxDiasAtraso}d)`,
+            cor: "var(--bad)",
+            bgCor: "rgba(180, 35, 24, 0.12)",
+          };
         }
-        setClientScores(res);
-      });
-
-    return () => { cancel = true; };
+      } else if (st.temAberto) {
+        res[key] = {
+          selo: "🟡 Regular",
+          rotulo: "Regular / Em dia",
+          cor: "var(--warn)",
+          bgCor: "rgba(217, 119, 6, 0.12)",
+        };
+      } else {
+        res[key] = {
+          selo: "🟢 Diamante",
+          rotulo: "Cliente Diamante (Quitado)",
+          cor: "var(--brand)",
+          bgCor: "rgba(10, 124, 76, 0.12)",
+        };
+      }
+    }
+    setClientScores(res);
   }, [rows]);
 
   const loadProjecaoPeriodo = useCallback(async () => {
@@ -947,16 +933,6 @@ export default function Promissorias({ isAdmin }: { isAdmin: boolean }) {
             )}
           </div>
 
-          {isAdmin && (
-            <button
-              className="btn ghost"
-              onClick={() => setVarreduraOpen(true)}
-              title="Varredura do sistema para identificar e desmembrar carnês com pendências indevidas"
-              style={{ display: "flex", alignItems: "center", gap: 6, fontWeight: 600 }}
-            >
-              <span>🔍</span> Varredura de Carnês
-            </button>
-          )}
           {isAdmin && <button className="btn" onClick={() => setEditing(null)}>+ Nova promissória</button>}
         </div>
       </div>
@@ -1991,14 +1967,6 @@ export default function Promissorias({ isAdmin }: { isAdmin: boolean }) {
           onClose={() => setDesmembrarRow(null)}
           onSaved={() => {
             setDesmembrarRow(null);
-            refresh();
-          }}
-        />
-      )}
-      {varreduraOpen && (
-        <VarreduraParcelasDialog
-          onClose={() => setVarreduraOpen(false)}
-          onDone={() => {
             refresh();
           }}
         />
