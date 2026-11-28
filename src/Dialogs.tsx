@@ -550,17 +550,11 @@ export function Editor({
 
   async function handleDelete() {
     if (!row) return;
-    const motivoInput = window.prompt(
+    const confirmou = window.confirm(
       `Deseja realmente EXCLUIR permanentemente a promissória ${row.parcelas || ""} de ${row.cliente_nome} no valor de ${money(row.divida_total)}?\n\n` +
-      `Atenção: Esta ação é definitiva e ficará registrada no log de auditoria.\n` +
-      `Informe o motivo da exclusão para confirmar:`
+      `Atenção: Esta ação é definitiva e ficará registrada nos logs de auditoria.`
     );
-    if (motivoInput === null) return;
-    const motivo = motivoInput.trim();
-    if (!motivo) {
-      setErr("Informe o motivo da exclusão para confirmar a operação.");
-      return;
-    }
+    if (!confirmou) return;
 
     setBusy(true);
     setErr("");
@@ -582,7 +576,6 @@ export function Editor({
       saldo_devedor: row.saldo_devedor ?? 0,
       vencimento: row.vencimento || null,
       operador: operadorEmail,
-      motivo,
       excluida_em: agoraIso,
     };
 
@@ -592,7 +585,7 @@ export function Editor({
         origem: "EXCLUSAO_PROMISSORIA",
         nivel: "warn",
         referencia_id: String(row.id),
-        mensagem: `Promissória #${row.id} (${snapshotExclusao.parcelas}) de ${snapshotExclusao.cliente_nome} no valor de ${money(snapshotExclusao.divida_total)} excluída por ${operadorEmail}. Motivo: ${motivo}`,
+        mensagem: `Promissória #${row.id} (${snapshotExclusao.parcelas}) de ${snapshotExclusao.cliente_nome} no valor de ${money(snapshotExclusao.divida_total)} excluída por ${operadorEmail}.`,
         detalhes: snapshotExclusao,
       });
     } catch (eLog) {
@@ -2546,13 +2539,19 @@ export function FichaCliente({
     }
 
     for (const ex of exclusoesHistorico) {
+      const partesDetalhe = [
+        `Promissória (${ex.parcelas}) excluída por ${ex.operador}.`,
+        ex.vencimento ? `Vencimento original: ${dt(ex.vencimento)}.` : "",
+        ex.valor_pago > 0 ? `Valor pago na ocasião: ${money(ex.valor_pago)}.` : "",
+        ex.motivo && ex.motivo !== "Exclusão registrada." ? `Observação: ${ex.motivo}` : "",
+      ].filter(Boolean);
       lista.push({
         id: ex.id,
         data: ex.data,
         titulo: `Parcela Excluída (${ex.parcelas})`,
         tipo: "exclusao",
         operador: ex.operador,
-        detalhes: `Motivo: ${ex.motivo}${ex.vencimento ? ` · Vencimento original: ${dt(ex.vencimento)}` : ""}${ex.valor_pago > 0 ? ` · Valor pago na ocasião: ${money(ex.valor_pago)}` : ""}`,
+        detalhes: partesDetalhe.join(" "),
         saldoAnterior: ex.divida_total,
       });
     }
