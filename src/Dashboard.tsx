@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { supabase } from "./supabase";
 import {
   baixarCSV, dt, hoje, money, normalizarTelefones, obterPromessasPagamento, marcarPromessaCumprida,
-  formatarMascaraMoeda, desmascararMoeda, mascaraTelefone,
+  formatarMascaraMoeda, desmascararMoeda, mascaraTelefone, PROMISSORIAS_UPDATED_EVENT,
 } from "./lib";
 import type { Row, Status, PromessaPagamento } from "./lib";
 import { FichaCliente, WhatsDialog } from "./Dialogs";
@@ -329,8 +329,8 @@ export default function Dashboard({ onNavegarAba }: { onNavegarAba?: (aba: strin
 
   const dataHoje = hoje();
 
-  const carregarDados = useCallback(async () => {
-    setLoading(true);
+  const carregarDados = useCallback(async (silencioso?: boolean | unknown) => {
+    if (silencioso !== true) setLoading(true);
     setError("");
 
     try {
@@ -490,6 +490,24 @@ export default function Dashboard({ onNavegarAba }: { onNavegarAba?: (aba: strin
 
   useEffect(() => {
     carregarDados();
+  }, [carregarDados]);
+
+  // Sincronização automática silenciosa quando houver alterações em outras abas (Promissórias, Ficha, Renegociação)
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const onUpdated = (ev: Event) => {
+      const origem = (ev as CustomEvent)?.detail?.origem;
+      if (origem === "dashboard") return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        carregarDados(true);
+      }, 250);
+    };
+    window.addEventListener(PROMISSORIAS_UPDATED_EVENT, onUpdated);
+    return () => {
+      if (timer) clearTimeout(timer);
+      window.removeEventListener(PROMISSORIAS_UPDATED_EVENT, onUpdated);
+    };
   }, [carregarDados]);
 
   const recebimentosFiltrados = useMemo(() => {

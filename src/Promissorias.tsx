@@ -3,6 +3,7 @@ import { supabase } from "./supabase";
 import {
   LBL, cls, deriveStatus, dt, hoje, diffDias, mensagemCobranca, money, baixarCSV, extrairInfoParcelas,
   agruparClientesParaListagem, obterPromessasPagamento,
+  PROMISSORIAS_UPDATED_EVENT, notificarAtualizacaoPromissorias,
 } from "./lib";
 import type { Row, Status, ClienteConsolidado } from "./lib";
 import { Editor, FichaCliente, PerdidoDialog, StatusPill, VencCell, WhatsDialog, BaixaDialog, LogDialog, DesmembrarDialog } from "./Dialogs";
@@ -640,7 +641,34 @@ export default function Promissorias({ isAdmin }: { isAdmin: boolean }) {
   useEffect(() => { loadRows(); }, [loadRows]);
   useEffect(() => { loadProjecaoPeriodo(); }, [loadProjecaoPeriodo]);
   useEffect(() => { carregarPromessasAtivas(); }, [carregarPromessasAtivas]);
-  const refresh = () => { loadRows(); loadResumo(); loadProjecaoPeriodo(); carregarPromessasAtivas(); };
+  const refresh = () => {
+    loadRows();
+    loadResumo();
+    loadProjecaoPeriodo();
+    carregarPromessasAtivas();
+    notificarAtualizacaoPromissorias("promissorias");
+  };
+
+  // Sincronização automática silenciosa quando houver alterações em outras abas
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const onUpdated = (ev: Event) => {
+      const origem = (ev as CustomEvent)?.detail?.origem;
+      if (origem === "promissorias") return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        loadRows();
+        loadResumo();
+        loadProjecaoPeriodo();
+        carregarPromessasAtivas();
+      }, 250);
+    };
+    window.addEventListener(PROMISSORIAS_UPDATED_EVENT, onUpdated);
+    return () => {
+      if (timer) clearTimeout(timer);
+      window.removeEventListener(PROMISSORIAS_UPDATED_EVENT, onUpdated);
+    };
+  }, [loadRows, loadResumo, loadProjecaoPeriodo, carregarPromessasAtivas]);
 
   const pages = Math.max(1, Math.ceil(count / PS));
   const st = resumo?.status;

@@ -1231,3 +1231,12 @@ export function excluirPromessa(id: string): void {
   } catch {}
 }
 
+/** Evento global para manter todas as abas (Keep-Alive) sincronizadas silenciosamente após baixas/edições/exclusões */
+export const PROMISSORIAS_UPDATED_EVENT = "leooticas:promissorias_updated";
+
+export function notificarAtualizacaoPromissorias(origem?: string): void {
+  try {
+    window.dispatchEvent(new CustomEvent(PROMISSORIAS_UPDATED_EVENT, { detail: { origem } }));
+  } catch {}
+}
+

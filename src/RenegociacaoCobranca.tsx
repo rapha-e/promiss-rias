@@ -3,7 +3,7 @@ import { supabase } from "./supabase";
 import {
   dt, getDDD, linkWhatsApp, money, normalizarTelefones, parse, setDDD, titulo, toBRL,
   gerarPayloadPix, calcularScoreCliente, PIX_CHAVE_OFICIAL,
-  formatarMascaraMoeda, desmascararMoeda,
+  formatarMascaraMoeda, desmascararMoeda, PROMISSORIAS_UPDATED_EVENT, notificarAtualizacaoPromissorias,
 } from "./lib";
 import type { Row } from "./lib";
 import { FichaCliente } from "./Dialogs";
@@ -133,6 +133,23 @@ export default function RenegociacaoCobranca({
 
   useEffect(() => {
     carregarDados();
+  }, [carregarDados]);
+
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const onUpdated = (ev: Event) => {
+      const origem = (ev as CustomEvent)?.detail?.origem;
+      if (origem === "renegociacao") return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        carregarDados();
+      }, 300);
+    };
+    window.addEventListener(PROMISSORIAS_UPDATED_EVENT, onUpdated);
+    return () => {
+      if (timer) clearTimeout(timer);
+      window.removeEventListener(PROMISSORIAS_UPDATED_EVENT, onUpdated);
+    };
   }, [carregarDados]);
 
   const handleSalvarPix = (val: string) => {
@@ -1447,6 +1464,7 @@ export default function RenegociacaoCobranca({
                     setModalRepactuacao(false);
                     setObsRepactuacao("");
                     carregarDados();
+                    notificarAtualizacaoPromissorias("renegociacao");
                   } catch (err: any) {
                     alert("Erro ao formalizar acordo: " + (err.message || err));
                   } finally {

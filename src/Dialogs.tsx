@@ -8,7 +8,7 @@ import {
   gerarParcelasDesmembradas, obterVencimentoEfetivo, somaMeses, ajustarApenasDia,
   identificarCompraAtual, separarComprasCliente,
   formatarMascaraMoeda, desmascararMoeda, ehRepactuada,
-  obterPromessasPagamento, marcarPromessaCumprida,
+  obterPromessasPagamento, marcarPromessaCumprida, notificarAtualizacaoPromissorias,
 } from "./lib";
 import type { Row, CreditScoreInfo, CompraGrupo } from "./lib";
 import { SortIcon } from "./SortIcon";
@@ -2654,6 +2654,7 @@ export function FichaCliente({
   const refresh = () => {
     load();
     onChanged?.();
+    notificarAtualizacaoPromissorias("ficha");
   };
 
   const score = useMemo(() => calcularScoreCliente(rows), [rows]);
