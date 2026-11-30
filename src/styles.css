@@ -223,11 +223,16 @@ textarea{background:var(--card);border:1px solid var(--line);border-radius:10px;
 label.inl{display:flex;align-items:center;gap:6px;color:var(--mut)}
 .printonly{display:none}
 @media print{
-  .noprint,.bar,.pager,.chips,.ov{display:none!important}
+  .noprint,.bar,.pager,.chips,.ov,.active-filters-bar,.sort-indicator,.filter-btn-icon,.acts{display:none!important}
   .printonly{display:block;margin-bottom:12px}
-  :root{--bg:#fff;--card:#fff;--ink:#000;--mut:#444;--line:#bbb}
+  :root{--bg:#fff;--card:#fff;--ink:#000;--mut:#444;--line:#cbd5e1}
   body{background:#fff;color:#000}
-  .wrap{overflow:visible;border:0}table{min-width:0;font-size:11px}
+  main{padding:0;max-width:100%}
+  .wrap{overflow:visible;border:0;box-shadow:none}
+  table{min-width:0;width:100%;font-size:10.5px}
+  th,td{padding:5px 6px!important;font-size:10.5px!important}
+  td.n{font-size:10.5px!important}
+  tr{break-inside:avoid}
   .card{break-inside:avoid;animation:none}
   .kpis,.faixas{grid-template-columns:repeat(4,1fr)}
 }

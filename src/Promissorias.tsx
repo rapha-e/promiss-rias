@@ -860,10 +860,11 @@ export default function Promissorias({ isAdmin }: { isAdmin: boolean }) {
   return (
     <>
       {/* Cabeçalho de Impressão (visível apenas na impressão/PDF) */}
-      <div className="printonly" style={{ marginBottom: 16 }}>
-        <h1 style={{ margin: 0, fontSize: 20 }}>LeoÓticas — Relatório Operacional de Promissórias</h1>
-        <div style={{ fontSize: 12, color: "#555", marginTop: 4 }}>
-          Emitido em {dt(hoje())} · Base filtrada com {count} promissória{count !== 1 ? "s" : ""}
+      <div className="printonly" style={{ marginBottom: 14, paddingBottom: 10, borderBottom: "1.5px solid #cbd5e1" }}>
+        <h1 style={{ margin: 0, fontSize: 18 }}>LeoÓticas — Relatório de Promissórias</h1>
+        <div style={{ fontSize: 11.5, color: "#475569", marginTop: 4 }}>
+          Emitido em {dt(hoje())} · {sortedClientes.length} {sortedClientes.length === 1 ? "registro" : "registros"} na seleção
+          {" · "}Saldo total: <b>{money(sortedClientes.reduce((s, c) => s + (c.saldo_devedor ?? 0), 0))}</b>
           {status && ` · Status: ${status}`}
           {venc && ` · Vencimento: ${venc}`}
           {ini && fim && ` · Período: ${dt(ini)} até ${dt(fim)}`}
@@ -965,7 +966,7 @@ export default function Promissorias({ isAdmin }: { isAdmin: boolean }) {
         </div>
       </div>
       {error && <div className="warn">Erro: {error}</div>}
-      <section className="kpis">
+      <section className="kpis noprint">
         <div className="card hl"><small>Saldo a receber</small><b>{money(resumo?.saldo ?? 0)}</b>
           {!!resumo?.perdido && <span className="ksub">Fundo perdido: {money(resumo.perdido)} (fora do saldo)</span>}</div>
         <div className="card"><small>Total de venda</small><b>{money(resumo?.divida ?? 0)}</b></div>
@@ -974,7 +975,7 @@ export default function Promissorias({ isAdmin }: { isAdmin: boolean }) {
       </section>
 
       {resumo && (
-        <div className="alerts">
+        <div className="alerts noprint">
           <button
             type="button"
             className={`alertbtn bad ${venc === "vencidas" ? "on" : ""}`}
@@ -1782,7 +1783,7 @@ export default function Promissorias({ isAdmin }: { isAdmin: boolean }) {
                 ]}
                 onSelectOption={val => { setStatus(val); reset(); }}
               />
-              <th />
+              <th className="noprint" />
             </tr>
           </thead>
           <tbody>
@@ -1934,7 +1935,7 @@ export default function Promissorias({ isAdmin }: { isAdmin: boolean }) {
                   <td className="n"><b>{money(cli.saldo_devedor)}</b></td>
                   <td><VencCell r={refRow} /></td>
                   <td><StatusPill r={refRow} /></td>
-                  <td className="acts">
+                  <td className="acts noprint">
                     {isAdmin && !cli.fundo_perdido && cli.saldo_devedor > 0 && (refRow.id > 0 || cli.proximaPromissoria) && (
                       <button
                         className="btn-baixa"
