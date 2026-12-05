@@ -1247,16 +1247,6 @@ export default function Dashboard({ onNavegarAba }: { onNavegarAba?: (aba: strin
                 style={{ fontSize: 11, padding: "3px 8px", borderRadius: 6 }}
                 onClick={() => {
                   if (editandoMeta) {
-                    const val = desmascararMoeda(novaMetaStr);
-                    if (val > 0) {
-                      if (modoMeta === "inadimplentes") {
-                        setMetaRecuperacao(val);
-                        try { localStorage.setItem(META_RECUPERACAO_KEY, String(val)); } catch {}
-                      } else {
-                        setMetaGlobal(val);
-                        try { localStorage.setItem(META_GLOBAL_KEY, String(val)); } catch {}
-                      }
-                    }
                     setEditandoMeta(false);
                   } else {
                     setNovaMetaStr(formatarMascaraMoeda(metaInfo.metaAtiva));
@@ -1264,15 +1254,74 @@ export default function Dashboard({ onNavegarAba }: { onNavegarAba?: (aba: strin
                   }
                 }}
               >
-                {editandoMeta ? "Fechar" : "Editar Meta"}
+                {editandoMeta ? "Cancelar" : "Editar Meta"}
               </button>
             </div>
+
+            {editandoMeta && (
+              <form
+                onSubmit={e => {
+                  e.preventDefault();
+                  const val = desmascararMoeda(novaMetaStr);
+                  if (val > 0) {
+                    if (modoMeta === "inadimplentes") {
+                      setMetaRecuperacao(val);
+                      try { localStorage.setItem(META_RECUPERACAO_KEY, String(val)); } catch {}
+                    } else {
+                      setMetaGlobal(val);
+                      try { localStorage.setItem(META_GLOBAL_KEY, String(val)); } catch {}
+                    }
+                  }
+                  setEditandoMeta(false);
+                }}
+                style={{
+                  padding: "10px 12px",
+                  background: "var(--soft)",
+                  border: "1px solid var(--brand)",
+                  borderRadius: 10,
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 8,
+                }}
+              >
+                <div style={{ fontSize: 11, fontWeight: 700, color: "var(--ink)" }}>
+                  Definir meta de {modoMeta === "inadimplentes" ? "Recuperação de Inadimplência" : "Arrecadação Global (Caixa)"} ({metaInfo.nomeMes}):
+                </div>
+                <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={novaMetaStr}
+                    onChange={e => setNovaMetaStr(formatarMascaraMoeda(e.target.value, true))}
+                    onKeyDown={e => { if (e.key === "Escape") setEditandoMeta(false); }}
+                    placeholder="R$ 0,00"
+                    autoFocus
+                    style={{ flex: 1, minWidth: 140, padding: "6px 10px", fontSize: 13, fontWeight: 700 }}
+                  />
+                  <button type="submit" className="btn" style={{ padding: "6px 14px", fontSize: 12 }}>
+                    Salvar Meta
+                  </button>
+                  <button
+                    type="button"
+                    className="btn ghost"
+                    style={{ padding: "6px 10px", fontSize: 12 }}
+                    onClick={() => setEditandoMeta(false)}
+                  >
+                    Cancelar
+                  </button>
+                </div>
+              </form>
+            )}
 
             {/* Seletor de modo simplificado */}
             <div style={{ display: "flex", background: "var(--soft)", padding: 2, borderRadius: 6, gap: 3, width: "fit-content" }}>
               <button
                 type="button"
-                onClick={() => { setModoMeta("inadimplentes"); try { localStorage.setItem(MODO_META_KEY, "inadimplentes"); } catch {} }}
+                onClick={() => {
+                  setModoMeta("inadimplentes");
+                  if (editandoMeta) setNovaMetaStr(formatarMascaraMoeda(metaRecuperacao));
+                  try { localStorage.setItem(MODO_META_KEY, "inadimplentes"); } catch {}
+                }}
                 style={{
                   border: 0,
                   cursor: "pointer",
@@ -1289,7 +1338,11 @@ export default function Dashboard({ onNavegarAba }: { onNavegarAba?: (aba: strin
               </button>
               <button
                 type="button"
-                onClick={() => { setModoMeta("global"); try { localStorage.setItem(MODO_META_KEY, "global"); } catch {} }}
+                onClick={() => {
+                  setModoMeta("global");
+                  if (editandoMeta) setNovaMetaStr(formatarMascaraMoeda(metaGlobal));
+                  try { localStorage.setItem(MODO_META_KEY, "global"); } catch {}
+                }}
                 style={{
                   border: 0,
                   cursor: "pointer",
