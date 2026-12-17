@@ -2504,7 +2504,7 @@ export function FichaCliente({
     return lista.sort((a, b) => (b.data || "").localeCompare(a.data || ""));
   }, [rows, exclusoesHistorico]);
 
-  // Parcelas com pagamento real em dinheiro (inclui parcelas pagas antes de repactuações/trocas e compras anteriores)
+  // Parcelas com pagamento real em dinheiro em compras anteriores que foram repactuadas/trocadas
   const parcelasPagasHistorico = useMemo(() => {
     const pagas: {
       id: number;
@@ -2517,6 +2517,9 @@ export function FichaCliente({
 
     for (const r of rows) {
       if (r.fundo_perdido) continue;
+      // Exibe no Histórico de Compras apenas parcelas pagas pertencentes a compras repactuadas/anteriores
+      // (parcelas pagas da compra atual já aparecem normalmente como "Quitado" na aba Venda Atual)
+      if (!ehRepactuada(r)) continue;
       let valorPagoReal = 0;
       let dataPagamento: string | null = null;
       let ehQuitadaRepactuada = false;
@@ -2545,16 +2548,12 @@ export function FichaCliente({
         } catch (_) {}
       }
 
-      if (ehRepactuada(r)) {
-        if (ehQuitadaRepactuada) {
-          valorPagoReal = r.valor_pago ?? 0;
-        } else if (somaLogsReais > 0) {
-          valorPagoReal = somaLogsReais;
-        } else if (saldoRepactuado > 0 && (r.divida_total ?? 0) > saldoRepactuado) {
-          valorPagoReal = (r.divida_total ?? 0) - saldoRepactuado;
-        }
-      } else if ((r.valor_pago ?? 0) > 0) {
-        valorPagoReal = r.valor_pago;
+      if (ehQuitadaRepactuada) {
+        valorPagoReal = r.valor_pago ?? 0;
+      } else if (somaLogsReais > 0) {
+        valorPagoReal = somaLogsReais;
+      } else if (saldoRepactuado > 0 && (r.divida_total ?? 0) > saldoRepactuado) {
+        valorPagoReal = (r.divida_total ?? 0) - saldoRepactuado;
       }
 
       if (valorPagoReal > 0) {
@@ -2564,11 +2563,7 @@ export function FichaCliente({
           vencimento: r.vencimento,
           valorPagoReal,
           dataPagamento,
-          situacao: ehRepactuada(r)
-            ? "Paga antes da repactuação"
-            : (r.saldo_devedor ?? 0) <= 0
-            ? "Quitada"
-            : "Pagamento parcial",
+          situacao: "Paga antes da repactuação",
         });
       }
     }

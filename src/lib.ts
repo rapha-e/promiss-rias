@@ -45,15 +45,34 @@ export const cls = (s: Status) => (s === "A VENCER" ? "VENCER" : s.split(" ")[0]
 export function ehRepactuada(r: { origem?: string | null }): boolean {
   if (!r || !r.origem) return false;
   const o = r.origem;
-  return (
+
+  // 1. Se foi explicitamente encerrada por repactuação ou troca, é uma parcela repactuada
+  if (
     o.includes("REPACTUACAO_BAIXA") ||
     o.includes("TROCA_PRODUTO_MENOR_VALOR") ||
+    o.includes("PARCELA_QUITADA_REPACTUADA")
+  ) {
+    return true;
+  }
+
+  // 2. Se for uma NOVA parcela gerada por um acordo/troca (e não foi encerrada por outra repactuação acima),
+  // ela pertence à venda ATUAL — quando for paga, deve ficar como QUITADA na Venda Atual!
+  if (
+    o.includes("NOVA_PARCELA_REPACTUADA") ||
+    o.includes("NOVA_PARCELA_TROCA_PRODUTO") ||
+    o.includes("NOVA_PARCELA")
+  ) {
+    return false;
+  }
+
+  // 3. Compatibilidade com registros legados sem tipo estruturado
+  return (
     o.includes("TROCA_PRODUTO") ||
     o.includes("Acordo de Repactuação") ||
     o.includes("Troca por produto") ||
     o.includes("Troca por óculos") ||
     o.includes("Unificação e reparcelamento") ||
-    (o.includes("saldoRepactuado") && !o.includes("NOVA_PARCELA"))
+    o.includes("saldoRepactuado")
   );
 }
 export const dt = (d: string | null | undefined) => {
