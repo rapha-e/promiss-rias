@@ -662,9 +662,39 @@ export function Editor({
       const operadorId = userData?.user?.id || null;
       const agoraIso = new Date().toISOString();
       const titulosAntigosIds = parcelasParaUnificar.map(pRow => pRow.id);
+
+      // Identifica parcelas já quitadas do mesmo carnê e pagamentos parciais nas parcelas selecionadas
+      const parcelasQuitadasMesmoCarne: Row[] = [];
+      if (compraDoRow && Array.isArray(compraDoRow.promissorias)) {
+        for (const p of compraDoRow.promissorias) {
+          if (!parcelasParaUnificar.some(u => u.id === p.id) && !ehRepactuada(p)) {
+            parcelasQuitadasMesmoCarne.push(p);
+          }
+        }
+      } else if (parcelasCarne && parcelasCarne.length > 0) {
+        for (const p of parcelasCarne) {
+          if (!parcelasParaUnificar.some(u => u.id === p.id) && !ehRepactuada(p)) {
+            parcelasQuitadasMesmoCarne.push(p);
+          }
+        }
+      }
+
+      const parcelasPagasResumo: { parcela: string; vencimento: string | null; valorPago: number }[] = [];
+      for (const pq of parcelasQuitadasMesmoCarne) {
+        if ((pq.valor_pago ?? 0) > 0) {
+          parcelasPagasResumo.push({ parcela: pq.parcelas || "1X", vencimento: pq.vencimento, valorPago: pq.valor_pago });
+        }
+      }
+      for (const pu of parcelasParaUnificar) {
+        if ((pu.valor_pago ?? 0) > 0) {
+          parcelasPagasResumo.push({ parcela: pu.parcelas || "1X", vencimento: pu.vencimento, valorPago: pu.valor_pago });
+        }
+      }
+      const valorJaPagoAnterior = parcelasPagasResumo.reduce((s, x) => s + x.valorPago, 0);
+
       const detalhesAcordo = tipoAjusteUnificacao === "troca_menor_valor"
-        ? `Troca por produto de menor valor em ${qtdParcelasUnificacao}x realizada em ${new Date().toLocaleDateString("pt-BR")}. Valor do novo produto: ${money(valorNovoOculosNum)}, abatimento do já pago: ${money(valorJaPagoAbaterNum)}, entrada no ato: ${money(valorEntradaUnificacaoNum)}, novo saldo reparcelado: ${money(saldoFinalAParcelar)}. ${obsUnificacao.trim()}`
-        : `Unificação e reparcelamento em ${qtdParcelasUnificacao}x realizado em ${new Date().toLocaleDateString("pt-BR")}. Saldo devedor anterior: ${money(saldoAnteriorDevedor)}, nova compra: ${money(valorNovaCompraNum)}, abatimento/desconto: ${money(valorAbatimentoManualNum)}, entrada: ${money(valorEntradaUnificacaoNum)}, novo total: ${money(saldoFinalAParcelar)}. ${obsUnificacao.trim()}`;
+        ? `Troca por produto de menor valor em ${qtdParcelasUnificacao}x realizada em ${new Date().toLocaleDateString("pt-BR")}. Valor do novo produto: ${money(valorNovoOculosNum)}, já pago anteriormente: ${money(valorJaPagoAnterior)}, abatimento do já pago: ${money(valorJaPagoAbaterNum)}, entrada no ato: ${money(valorEntradaUnificacaoNum)}, novo saldo reparcelado: ${money(saldoFinalAParcelar)}. ${obsUnificacao.trim()}`
+        : `Unificação e reparcelamento em ${qtdParcelasUnificacao}x realizado em ${new Date().toLocaleDateString("pt-BR")}. Já pago anteriormente: ${money(valorJaPagoAnterior)}, saldo devedor anterior: ${money(saldoAnteriorDevedor)}, nova compra: ${money(valorNovaCompraNum)}, abatimento/desconto: ${money(valorAbatimentoManualNum)}, entrada: ${money(valorEntradaUnificacaoNum)}, novo total: ${money(saldoFinalAParcelar)}. ${obsUnificacao.trim()}`;
 
       // 1. Baixar as parcelas antigas selecionadas
       for (const pRow of parcelasParaUnificar) {
@@ -685,6 +715,8 @@ export function Editor({
             tipo: tipoAjusteUnificacao === "troca_menor_valor" ? "TROCA_PRODUTO_MENOR_VALOR" : "REPACTUACAO_BAIXA",
             parcelasQtd: qtdParcelasUnificacao,
             saldoTotalAnterior: saldoAnteriorDevedor,
+            valorJaPagoAnterior: valorJaPagoAnterior > 0 ? valorJaPagoAnterior : undefined,
+            parcelasPagasResumo: parcelasPagasResumo.length > 0 ? parcelasPagasResumo : undefined,
             novoOculos: tipoAjusteUnificacao === "troca_menor_valor" ? valorNovoOculosNum : undefined,
             jaPagoAbatido: tipoAjusteUnificacao === "troca_menor_valor" ? valorJaPagoAbaterNum : undefined,
             abatimento: valorAbatimentoManualNum > 0 ? valorAbatimentoManualNum : undefined,
@@ -711,21 +743,6 @@ export function Editor({
       // 1.1 Parcelas do mesmo carnê/compra que já estavam quitadas anteriormente:
       // Como o carnê foi repactuado e seu valor já pago foi abatido no novo carnê, essas parcelas anteriores
       // também são marcadas como repactuadas contábilmente para manter a coerência histórica total do carnê.
-      const parcelasQuitadasMesmoCarne: Row[] = [];
-      if (compraDoRow && Array.isArray(compraDoRow.promissorias)) {
-        for (const p of compraDoRow.promissorias) {
-          if (!parcelasParaUnificar.some(u => u.id === p.id) && !ehRepactuada(p)) {
-            parcelasQuitadasMesmoCarne.push(p);
-          }
-        }
-      } else if (parcelasCarne && parcelasCarne.length > 0) {
-        for (const p of parcelasCarne) {
-          if (!parcelasParaUnificar.some(u => u.id === p.id) && !ehRepactuada(p)) {
-            parcelasQuitadasMesmoCarne.push(p);
-          }
-        }
-      }
-
       for (const pQuitada of parcelasQuitadasMesmoCarne) {
         let logsArray: any[] = [];
         if (pQuitada.origem) {
@@ -2372,6 +2389,8 @@ export function FichaCliente({
       operador: string;
       detalhes: string;
       saldoAnterior?: number;
+      jaPagoAnterior?: number;
+      parcelasPagasResumo?: { parcela: string; vencimento: string | null; valorPago: number }[];
       qtdParcelasBaixadas?: number;
       novoOculos?: number;
       jaPagoAbatido?: number;
@@ -2412,6 +2431,8 @@ export function FichaCliente({
                     operador: item.operador || "Operador do Sistema",
                     detalhes: item.detalhes || "Operação de novação/reparcelamento registrada.",
                     saldoAnterior: item.acordo?.saldoTotalAnterior ?? item.saldoRepactuado,
+                    jaPagoAnterior: item.acordo?.valorJaPagoAnterior,
+                    parcelasPagasResumo: Array.isArray(item.acordo?.parcelasPagasResumo) ? item.acordo.parcelasPagasResumo : undefined,
                     qtdParcelasBaixadas: item.acordo?.titulosEnvolvidos?.length ?? undefined,
                     novoOculos: item.acordo?.novoOculos,
                     jaPagoAbatido: item.acordo?.jaPagoAbatido,
@@ -2482,6 +2503,78 @@ export function FichaCliente({
 
     return lista.sort((a, b) => (b.data || "").localeCompare(a.data || ""));
   }, [rows, exclusoesHistorico]);
+
+  // Parcelas com pagamento real em dinheiro (inclui parcelas pagas antes de repactuações/trocas e compras anteriores)
+  const parcelasPagasHistorico = useMemo(() => {
+    const pagas: {
+      id: number;
+      parcela: string;
+      vencimento: string | null;
+      valorPagoReal: number;
+      dataPagamento: string | null;
+      situacao: string;
+    }[] = [];
+
+    for (const r of rows) {
+      if (r.fundo_perdido) continue;
+      let valorPagoReal = 0;
+      let dataPagamento: string | null = null;
+      let ehQuitadaRepactuada = false;
+      let saldoRepactuado = 0;
+      let somaLogsReais = 0;
+
+      if (r.origem) {
+        try {
+          const parsed = JSON.parse(r.origem);
+          if (Array.isArray(parsed)) {
+            for (const item of parsed) {
+              if (item.acordo?.subtipo === "PARCELA_QUITADA_REPACTUADA") {
+                ehQuitadaRepactuada = true;
+              }
+              if (typeof item.saldoRepactuado === "number" && item.saldoRepactuado > 0) {
+                saldoRepactuado = Math.max(saldoRepactuado, item.saldoRepactuado);
+              }
+              if (item.valor && item.valor > 0 && !item.acordo) {
+                somaLogsReais += Number(item.valor);
+                if (item.data && (!dataPagamento || item.data > dataPagamento)) {
+                  dataPagamento = item.data;
+                }
+              }
+            }
+          }
+        } catch (_) {}
+      }
+
+      if (ehRepactuada(r)) {
+        if (ehQuitadaRepactuada) {
+          valorPagoReal = r.valor_pago ?? 0;
+        } else if (somaLogsReais > 0) {
+          valorPagoReal = somaLogsReais;
+        } else if (saldoRepactuado > 0 && (r.divida_total ?? 0) > saldoRepactuado) {
+          valorPagoReal = (r.divida_total ?? 0) - saldoRepactuado;
+        }
+      } else if ((r.valor_pago ?? 0) > 0) {
+        valorPagoReal = r.valor_pago;
+      }
+
+      if (valorPagoReal > 0) {
+        pagas.push({
+          id: r.id,
+          parcela: r.parcelas || "1X",
+          vencimento: r.vencimento,
+          valorPagoReal,
+          dataPagamento,
+          situacao: ehRepactuada(r)
+            ? "Paga antes da repactuação"
+            : (r.saldo_devedor ?? 0) <= 0
+            ? "Quitada"
+            : "Pagamento parcial",
+        });
+      }
+    }
+
+    return pagas.sort((a, b) => (b.dataPagamento || b.vencimento || "").localeCompare(a.dataPagamento || a.vencimento || ""));
+  }, [rows]);
 
   const [filtroAba, setFiltroAba] = useState<"compra_ativa" | "quitadas" | "todas">("compra_ativa");
   const [compraIdSelecionada, setCompraIdSelecionada] = useState<string>("");
@@ -3200,6 +3293,55 @@ export function FichaCliente({
             </div>
 
             <div style={{ overflowY: "auto", padding: "16px 0", display: "flex", flexDirection: "column", gap: 14 }}>
+              {/* Bloco consolidado de parcelas realmente pagas (inclusive antes de repactuações/trocas) */}
+              {parcelasPagasHistorico.length > 0 && (
+                <div
+                  style={{
+                    background: "rgba(16, 185, 129, 0.06)",
+                    border: "1px solid rgba(16, 185, 129, 0.3)",
+                    borderRadius: 10,
+                    padding: "12px 14px",
+                  }}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 6, marginBottom: 8 }}>
+                    <div style={{ fontWeight: 800, fontSize: 13, color: "#065f46", display: "flex", alignItems: "center", gap: 6 }}>
+                      <span>💰</span> Parcelas Já Pagas ({parcelasPagasHistorico.length})
+                    </div>
+                    <div style={{ fontSize: 13, fontWeight: 800, color: "#059669" }} className="mono">
+                      Total pago: {money(parcelasPagasHistorico.reduce((s, p) => s + p.valorPagoReal, 0))}
+                    </div>
+                  </div>
+                  <div style={{ maxHeight: 165, overflowY: "auto", background: "var(--card)", borderRadius: 8, border: "1px solid var(--line)" }}>
+                    <table style={{ width: "100%", fontSize: 12, borderCollapse: "collapse", minWidth: 0 }}>
+                      <thead>
+                        <tr style={{ background: "var(--soft)", color: "var(--mut)", fontSize: 10.5 }}>
+                          <th style={{ textAlign: "left", padding: "6px 8px" }}>PARCELA</th>
+                          <th style={{ textAlign: "left", padding: "6px 8px" }}>VENCIMENTO</th>
+                          <th style={{ textAlign: "right", padding: "6px 8px" }}>VALOR PAGO</th>
+                          <th style={{ textAlign: "left", padding: "6px 8px" }}>DATA PAGTO</th>
+                          <th style={{ textAlign: "left", padding: "6px 8px" }}>SITUAÇÃO</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {parcelasPagasHistorico.map(pg => (
+                          <tr key={pg.id} style={{ borderTop: "1px solid var(--line)" }}>
+                            <td style={{ padding: "5px 8px", fontWeight: 700 }} className="mono">{pg.parcela}</td>
+                            <td style={{ padding: "5px 8px" }} className="mono">{dt(pg.vencimento)}</td>
+                            <td style={{ padding: "5px 8px", textAlign: "right", fontWeight: 700, color: "#059669" }} className="mono">{money(pg.valorPagoReal)}</td>
+                            <td style={{ padding: "5px 8px", fontSize: 11, color: "var(--mut)" }}>
+                              {pg.dataPagamento ? dtHoraMin(pg.dataPagamento) : "—"}
+                            </td>
+                            <td style={{ padding: "5px 8px", fontSize: 11, color: pg.situacao.includes("repactua") ? "#7e22ce" : "#059669", fontWeight: 600 }}>
+                              {pg.situacao}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
               {historicoOperacoes.length === 0 ? (
                 <div style={{ textAlign: "center", padding: "40px 16px", color: "var(--mut)", fontSize: 13 }}>
                   <span style={{ fontSize: 24, display: "block", marginBottom: 8 }}>📜</span>
@@ -3267,6 +3409,12 @@ export function FichaCliente({
                             <div>
                               <div style={{ fontSize: 10.5, color: "var(--mut)", textTransform: "uppercase" }}>Saldo Anterior</div>
                               <div style={{ fontSize: 13, fontWeight: 700, color: "var(--ink)" }}>{money(op.saldoAnterior)}</div>
+                            </div>
+                          )}
+                          {op.jaPagoAnterior != null && op.jaPagoAnterior > 0 && (
+                            <div>
+                              <div style={{ fontSize: 10.5, color: "var(--mut)", textTransform: "uppercase" }}>Já Pago Anteriormente</div>
+                              <div style={{ fontSize: 13, fontWeight: 700, color: "#059669" }}>{money(op.jaPagoAnterior)}</div>
                             </div>
                           )}
                           {op.qtdParcelasBaixadas != null && (
