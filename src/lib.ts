@@ -46,11 +46,15 @@ export function ehRepactuada(r: { origem?: string | null }): boolean {
   if (!r || !r.origem) return false;
   const o = r.origem;
 
-  // 1. Se foi explicitamente encerrada por repactuação ou troca, é uma parcela repactuada
+  // 0. Parcela que já estava 100% QUITADA antes da repactuação deve continuar aparecendo como QUITADA
+  if (o.includes("PARCELA_QUITADA_REPACTUADA")) {
+    return false;
+  }
+
+  // 1. Se foi explicitamente encerrada (estava em aberto) por repactuação ou troca, é uma parcela repactuada
   if (
     o.includes("REPACTUACAO_BAIXA") ||
-    o.includes("TROCA_PRODUTO_MENOR_VALOR") ||
-    o.includes("PARCELA_QUITADA_REPACTUADA")
+    o.includes("TROCA_PRODUTO_MENOR_VALOR")
   ) {
     return true;
   }
